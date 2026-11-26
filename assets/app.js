@@ -471,7 +471,7 @@
     const s = S(); const n = {};
     (s.days || []).slice(-14).forEach((d) => Object.entries(d.items || {}).forEach(([id, v]) => { n[id] = (n[id] || 0) + ((v && v.q) || 0); }));
     D.today(s).forEach((o) => { if (o.status !== 'rejected' && !o.cancelled) o.lines.forEach((l) => { n[l.pid] = (n[l.pid] || 0) + l.qty; }); });
-    const ids = Object.keys(n).filter((id) => n[id] > 0 && id !== 'site_item' && D.has(id)).sort((a, b) => n[b] - n[a]).slice(0, 12);
+    const ids = Object.keys(n).filter((id) => n[id] > 0 && id !== 'site_item' && D.has(id) && D.listed(D.prod(id))).sort((a, b) => n[b] - n[a]).slice(0, 12);
     topMemo = { at: now, ids: ids.length >= 4 ? ids : [] };
     return topMemo.ids;
   }
@@ -479,7 +479,7 @@
     const k = q.trim().toLowerCase();
     const hit = (p) => !k || p.ar.includes(k) || p.en.toLowerCase().includes(k) || (p.code && p.code.includes(k));
     if (cat === 'top') { const ids = topIds(); if (ids.length) return ids.map((id) => D.prod(id)).filter(hit); cat = 'all'; }
-    return D.PRODUCTS.filter((p) => (cat === 'all' || p.cat === cat) && hit(p));
+    return D.PRODUCTS.filter((p) => D.listed(p) && (cat === 'all' || p.cat === cat) && hit(p));
   }
   function drawItems() { const el = $('#items'); if (el) el.innerHTML = filtered().map(itemCard).join('') || `<div class="empty" style="grid-column:1/-1">${I('search')}<span>لا يوجد صنف بهذا الاسم</span></div>`; }
 
@@ -506,7 +506,7 @@
     qi.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       const v = qi.value.trim();
-      const byCode = D.PRODUCTS.find((p) => p.code && p.code === v);
+      const byCode = D.PRODUCTS.find((p) => p.code && p.code === v && D.listed(p));
       if (byCode) { scanned(byCode); qi.value = ''; q = ''; drawItems(); return; }
       const list = filtered(); if (list.length === 1) { pick(list[0].id); qi.value = ''; q = ''; drawItems(); }
     });
@@ -532,7 +532,7 @@
       if (now - last > 80) buf = '';
       last = now;
       if (/^\d$/.test(e.key)) buf += e.key;
-      else if (e.key === 'Enter' && buf.length >= 8) { const p = D.PRODUCTS.find((x) => x.code === buf); if (p) scanned(p); buf = ''; }
+      else if (e.key === 'Enter' && buf.length >= 8) { const p = D.PRODUCTS.find((x) => x.code === buf && D.listed(x)); if (p) scanned(p); buf = ''; }
     };
     document.addEventListener('keydown', wedge);
     return () => { document.removeEventListener('keydown', keys); document.removeEventListener('keydown', wedge); };
@@ -1389,13 +1389,19 @@
     view.className = 'view';
     const s = S();
     const seeCost = can('cost') === 1, editPrice = can('price') === 1;
-    const list = D.PRODUCTS.filter((p) => mcat === 'all' || p.cat === mcat);
+    const shown = D.PRODUCTS.filter((p) => D.listed(p));
+    const list = shown.filter((p) => mcat === 'all' || p.cat === mcat);
     // صنف جديد من الكاشير: نسخة العميل اللي فيها إدارة الموقع (DARJ_ADMIN) بتكتبه في منيو الموقع، والكاشير بيسحبه منه
     const addSite = D.REAL && can('settings') === 1 && window.DARJ_ADMIN && typeof window.DARJ_ADMIN.addItem === 'function';
-    view.innerHTML = `<div class="vh"><div><span class="label">Menu · ${D.PRODUCTS.length} items</span><h1>Menu</h1><p>${addSite ? 'الأسعار والتوفّر. الصنف الجديد يتضاف للموقع والكاشير مع بعض، وأي تعديل يُسجَّل اسم من عدّله.' : D.LIVE ? 'الأسعار والتوفّر. أي تعديل يظهر على الكاشير والكشك فورًا، ويُسجَّل اسم من عدّله. منيو الموقع يُعدَّل من لوحة الموقع.' : 'الأسعار والتوفّر. أي تعديل يصل للكاشير ولمنيو QR في نفس اللحظة، ويُسجَّل اسم من عدّله.'}</p></div>
+    // تعديل وحذف كل صنف (للمدير): صنف الموقع بيتعدّل/يتحذف من منيو الموقع والكاشير مع بعض
+    const rowSite = addSite && typeof window.DARJ_ADMIN.editItem === 'function' && typeof window.DARJ_ADMIN.deleteItem === 'function';
+    const offSite = rowSite ? D.PRODUCTS.filter((p) => p.hide).length : 0;
+    const offHere = rowSite ? D.PRODUCTS.filter((p) => !p.hide && (s.removed || {})[p.id]) : [];
+    view.innerHTML = `<div class="vh"><div><span class="label">Menu · ${shown.length} items</span><h1>Menu</h1><p>${rowSite ? 'الأسعار والتوفّر. إضافة وتعديل وحذف الصنف بيتطبّق على منيو الموقع والكاشير مع بعض، وأي تعديل يُسجَّل اسم من عدّله.' : addSite ? 'الأسعار والتوفّر. الصنف الجديد يتضاف للموقع والكاشير مع بعض، وأي تعديل يُسجَّل اسم من عدّله.' : D.LIVE ? 'الأسعار والتوفّر. أي تعديل يظهر على الكاشير والكشك فورًا، ويُسجَّل اسم من عدّله. منيو الموقع يُعدَّل من لوحة الموقع.' : 'الأسعار والتوفّر. أي تعديل يصل للكاشير ولمنيو QR في نفس اللحظة، ويُسجَّل اسم من عدّله.'}</p></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${editPrice ? '' : `<span class="pill">${I('lock', 'sm')} تعديل الأسعار للمدير فقط</span>`}${addSite ? `<button class="btn btn--ink" id="mAdd">${I('plus', 'sm')}${bi('Add item', 'صنف جديد')}</button>` : ''}</div></div>
+      ${offSite || offHere.length ? `<div class="blind" style="margin:0 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">${I('menu', 'sm')}<span style="flex:1;min-width:0">${offSite ? `${offSite} صنف مخفي أو محذوف من منيو الموقع. المخفي يرجع من صفحة Website.` : ''}${offSite && offHere.length ? ' · ' : ''}${offHere.length ? `محذوف من الكاشير بس: ${offHere.map((p) => esc(p.ar)).join('، ')}` : ''}</span>${offHere.length ? `<button class="btn btn--ghost btn--sm" id="mBack">${bi('Restore', 'رجّعهم')}</button>` : ''}</div>` : ''}
       <div class="cats" style="padding:0 0 14px" id="mc"><button class="chip ${mcat === 'all' ? 'on' : ''}" data-c="all">${bi('All', 'الكل')}</button>${D.CATS.map((c) => `<button class="chip ${mcat === c.id ? 'on' : ''}" data-c="${c.id}">${bi(c.en, c.ar)}</button>`).join('')}</div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th>القسم</th><th>${D.vatOn() ? 'السعر شامل الضريبة' : 'السعر'}</th>${seeCost ? '<th class="r">تكلفة الكوب</th><th class="r">هامش الربح</th>' : ''}<th>متاح</th></tr></thead><tbody>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th>القسم</th><th>${D.vatOn() ? 'السعر شامل الضريبة' : 'السعر'}</th>${seeCost ? '<th class="r">تكلفة الكوب</th><th class="r">هامش الربح</th>' : ''}<th>متاح</th>${rowSite ? '<th></th>' : ''}</tr></thead><tbody>
       ${list.map((p) => {
         const line = { pid: p.id, qty: 1, mods: D.defMods(p) };
         const cost = D.lineCost(line), price = D.unitPrice(s, line);
@@ -1407,11 +1413,20 @@
           <td class="nw">${D.CATS.find((c) => c.id === p.cat).ar}</td>
           <td>${editPrice ? `<input class="input mono" style="width:100px;height:36px" data-price="${p.id}" value="${fmt(D.priceOf(s, p)).replace(/,/g, '')}">` : money(D.priceOf(s, p))}${p.mods.includes('size') ? '<small class="muted"> · وسط +3 · كبير +6</small>' : ''}${p.was ? `<small class="muted"> · بدل ${p.was}</small>` : ''}</td>
           ${seeCost ? `<td class="r nw">${money(cost)}</td><td class="r nw"><span class="pill ${mg > 70 ? 'pill--go' : mg > 55 ? '' : 'pill--amber'}">${mg.toFixed(0)}%</span></td>` : ''}
-          <td class="nw">${auto ? '<span class="pill pill--red">متوقف تلقائيًا — نفد المكوّن</span>' : `<button class="switch ${on ? 'on' : ''}" data-av="${p.id}" aria-label="متاح"></button>`}${D.REAL && can('stock') === 1 ? ` <button class="btn btn--soft btn--sm" data-rec="${p.id}">${bi('Recipe', Object.keys(p.r || {}).length ? 'الوصفة' : 'أضف وصفة')}</button>` : ''}</td></tr>`;
+          <td class="nw">${auto ? '<span class="pill pill--red">متوقف تلقائيًا — نفد المكوّن</span>' : `<button class="switch ${on ? 'on' : ''}" data-av="${p.id}" aria-label="متاح"></button>`}${D.REAL && can('stock') === 1 ? ` <button class="btn btn--soft btn--sm" data-rec="${p.id}">${bi('Recipe', Object.keys(p.r || {}).length ? 'الوصفة' : 'أضف وصفة')}</button>` : ''}</td>${rowSite ? `<td class="nw"><button class="btn btn--ghost btn--sm" data-sedit="${esc(p.id)}">${bi('Edit', 'تعديل')}</button> <button class="btn btn--danger btn--sm" data-sdel="${esc(p.id)}" aria-label="حذف ${esc(p.ar)}">${I('trash', 'sm')}${bi('Delete', 'حذف')}</button></td>` : ''}</tr>`;
       }).join('')}</tbody></table></div>`;
     $('#mc', view).addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (!b) return; mcat = b.dataset.c; renderMenu(view); });
     const add = $('#mAdd', view);
     if (add) add.addEventListener('click', () => { add.disabled = true; Promise.resolve(window.DARJ_ADMIN.addItem({ me: () => me, go }, mcat === 'all' ? '' : mcat)).catch(() => {}).then(() => { add.disabled = false; }); });
+    const again = () => { if (view.isConnected && route === 'menu') renderMenu(view); };
+    const rowAct = (sel, fn) => $$(sel, view).forEach((b) => b.addEventListener('click', () => { if (b.disabled) return; b.disabled = true; Promise.resolve(fn(b)).catch(() => {}).then(() => { b.disabled = false; }); }));
+    rowAct('[data-sedit]', (b) => window.DARJ_ADMIN.editItem({ me: () => me, go, done: again }, b.dataset.sedit));
+    rowAct('[data-sdel]', (b) => window.DARJ_ADMIN.deleteItem({ me: () => me, go, done: again }, b.dataset.sdel));
+    const back = $('#mBack', view);
+    if (back) back.addEventListener('click', () => { D.mutate((st) => { D.log(me, 'menu', `رجوع أصناف للكاشير: ${offHere.map((p) => p.ar).join('، ')}`); st.removed = {}; }, 'menu'); D.toast('رجعت الأصناف للكاشير', '', { ic: 'check' }); again(); });
+    // منيو الموقع اتحدّث (صنف اتعدّل أو اتحذف من هنا أو من جهاز تاني): الجدول يتحدّث لوحده
+    const onCat = () => setTimeout(() => { if (!document.querySelector('.ovl') && !(document.activeElement && document.activeElement.matches('#view input'))) again(); }, 50);
+    window.addEventListener('darj:catalog', onCat);
     $$('[data-rec]', view).forEach((b) => b.addEventListener('click', () => recipeForm(b.dataset.rec, () => renderMenu(view))));
     $$('[data-av]', view).forEach((b) => b.addEventListener('click', () => {
       const id = b.dataset.av; const p = D.prod(id);
@@ -1430,6 +1445,7 @@
       inp.addEventListener('change', commit);
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
     });
+    return () => window.removeEventListener('darj:catalog', onCat);
   }
 
   /* =====================================================================
@@ -1805,7 +1821,7 @@
     const s = S();
     const acts = { all: ['All', 'الكل'], risk: ['Sensitive', 'حساس'], void: ['Voids', 'حذف'], disc: ['Discounts', 'خصومات'], refund: ['Refunds', 'مرتجعات'], nosale: ['No sale', 'فتح الدرج'], price: ['Prices', 'أسعار'], shift: ['Shifts', 'ورديات'], stock: ['Stock', 'مخزون'] };
     const logs = s.log.filter((l) => lf === 'all' || (lf === 'risk' ? l.sev !== 'info' : l.act === lf)).slice().reverse();
-    const sevPill = (l) => `<span class="pill ${l.sev === 'risk' ? 'pill--red' : l.sev === 'warn' ? 'pill--amber' : ''}">${{ login: 'دخول', shift: 'وردية', payout: 'مصروف', nosale: 'فتح درج', avail: 'توفّر', void: 'حذف', price: 'سعر', disc: 'خصم', refund: 'مرتجع', waste: 'هالك', stock: 'مخزون', offline: 'اتصال', sync: 'مزامنة', team: 'فريق', collect: 'تحصيل', settings: 'إعدادات', pin: 'PIN', kiosk: 'الكشك' }[l.act] || l.act}</span>`;
+    const sevPill = (l) => `<span class="pill ${l.sev === 'risk' ? 'pill--red' : l.sev === 'warn' ? 'pill--amber' : ''}">${{ login: 'دخول', shift: 'وردية', payout: 'مصروف', nosale: 'فتح درج', avail: 'توفّر', void: 'حذف', price: 'سعر', disc: 'خصم', refund: 'مرتجع', waste: 'هالك', stock: 'مخزون', offline: 'اتصال', sync: 'مزامنة', team: 'فريق', collect: 'تحصيل', settings: 'إعدادات', menu: 'منيو', pin: 'PIN', kiosk: 'الكشك' }[l.act] || l.act}</span>`;
     view.innerHTML = `<div class="vh"><div><span class="label">Team · permissions · audit log</span><h1>Who did what</h1><p>${D.LIVE ? 'كل موظف بصلاحيات دوره، وكل حركة حساسة تُسجَّل باسم صاحبها. هنا سجل اليوم، والأيام السابقة محفوظة في الأرشيف والنسخة الاحتياطية.' : 'كل موظف بصلاحيات دوره، وكل حركة حساسة تُسجَّل في سجل لا يمكن حذفه.'}</p></div></div>
       ${D.REAL ? `<div style="display:flex;justify-content:flex-end;margin:-6px 0 12px"><button class="btn btn--ink" id="addStaff">${I('plus', 'sm')}${bi('Add staff', 'إضافة موظف')}</button></div>` : ''}
       <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));margin-bottom:16px">${D.STAFF.map((u) => { const sh = s.shifts.find((x) => x.user === u.id && !x.close); return `<div class="card" ${D.REAL ? `data-staff="${u.id}" style="padding:14px;display:flex;gap:12px;align-items:center;cursor:pointer;${u.off ? 'opacity:.5' : ''}"` : 'style="padding:14px;display:flex;gap:12px;align-items:center"'}>${D.av(u, 'lg')}<span><b>${esc(u.name)}</b><br><small class="muted">${D.ROLES[u.role].ar} · PIN ••••</small><br>${u.id === me ? '<span class="pill pill--go"><i class="dot"></i> على الكاشير الآن</span>' : sh ? `<span class="pill pill--blue">وردية مفتوحة · كاشير ${sh.reg}</span>` : u.role === 'barista' ? '<span class="pill">على البار</span>' : u.role === 'chef' ? '<span class="pill">في المطبخ</span>' : '<span class="pill">خارج الوردية</span>'}</span></div>`; }).join('')}</div>

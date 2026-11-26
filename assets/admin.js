@@ -104,6 +104,18 @@
     if (out.error) throw out.error;
     return out.data;
   }
+  // حذف نهائي من منيو الموقع. الفواتير القديمة في الكاشير بتفضل باسم الصنف (livemenu بيحتفظ بيه موقوف ومخفي).
+  // لو RLS رفض، الحذف بيرجع من غير صفوف ومن غير خطأ، فبنعتبره رفض صلاحية.
+  async function removeRow(table, bucket, id) {
+    const out = await adm.from(table).delete().eq('id', id).select('id');
+    if (out.error) throw out.error;
+    if (!out.data || !out.data.length) { const still = await adm.from(table).select('id').eq('id', id).maybeSingle(); if (still.error) throw still.error; if (still.data) { const e = new Error('permission'); e.code = '42501'; throw e; } }
+    try { await adm.storage.from(bucket).remove([clean(id, 80) + '/cover.webp']); } catch (e) { /* الصورة مش مهمة */ }
+    // يختفي من الكاشير على طول، من غير ما يستنى سحب المنيو الجاي
+    const lp = D.PRODUCTS.find((x) => x.id === id); if (lp) lp.hide = 1;
+  }
+  const deleteProduct = (id) => removeRow('products', 'product-images', id);
+  const deleteOffer = (id) => removeRow('offers', 'offer-images', id);
   async function saveOffer(o) {
     const row = { id: clean(o.id, 80), name: clean(o.name, 120), description: clean(o.description, 300), image_url: clean(o.image_url, 500), price: Number(o.price),
       original_price: Number(o.original_price), parts: (o.parts || []).slice(0, 10).map((x) => clean(x, 80)), is_active: o.is_active !== false, sort_order: Number(o.sort_order) || 0, updated_at: now() };
@@ -185,7 +197,7 @@
   async function act(fn, done, logText) {
     if (busy) return false;
     busy = true;
-    try { await fn(); await load(); if (done) D.toast(done, logText ? 'ظهر في الموقع، والكاشير بيتحدّث الآن' : '', { ic: 'check', ms: 3500 }); if (logText) ripple(logText); paint(); return true; }
+    try { await fn(); await load(); if (done) D.toast(done, logText ? 'ظهر في الموقع، والكاشير بيتحدّث الآن' : '', { ic: 'check', ms: 3500 }); if (logText) ripple(logText); paint(); if (logText && ctx && ctx.done) setTimeout(ctx.done, 1500); return true; }
     catch (e) { fail(e); return false; }
     finally { busy = false; }
   }
@@ -240,19 +252,40 @@
   const toggleRow = (key, on, title, sub) => `<div class="set-row"><span><b>${title}</b><small>${sub}</small></span><button type="button" class="switch${on ? ' on' : ''}" data-f="${key}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(title)}"></button></div>`;
   const price = (v) => { const n = Number(v); return v !== '' && isFinite(n) && n >= 0 && n <= 10000; };
 
-  function editProduct(id, sec) {
+  // seed: صنف موجود في الكاشير بس (مش في منيو الموقع) — تعديله بيضيفه للموقع بنفس الكود، فيبقى صنف واحد في المكانين
+  function editProduct(id, sec, seed) {
     const cur = id ? data.products.find((x) => x.id === id) : null;
     const pickSec = [sec, secFilter].find((x) => x && data.sections.some((s) => s.id === x && s.is_active !== false)) || (data.sections.find((s) => s.is_active !== false) || data.sections[0] || {}).id || '';
-    const p = cur || { id: 'p_' + uid(), name: '', description: '', section_id: pickSec, price: '', size_prices: null, image_url: '', is_active: true, sold_out: false, sort_order: (data.products.length + 1) * 10 };
+    const p = cur || Object.assign({ id: 'p_' + uid(), name: '', description: '', section_id: pickSec, price: '', size_prices: null, image_url: '', is_active: true, sold_out: false, sort_order: (data.products.length + 1) * 10 }, seed || {});
+    if (seed && !data.sections.some((s) => s.id === p.section_id)) p.section_id = pickSec;
     const opts = data.sections.filter((s) => s.is_active !== false || s.id === p.section_id).map((s) => `<option value="${esc(s.id)}"${s.id === p.section_id ? ' selected' : ''}>${esc(s.title)}</option>`).join('');
-    editor(cur ? bi('Edit item', 'تعديل الصنف') : bi('New item', 'صنف جديد'), 'يظهر في منيو الموقع وفي الكاشير',
+    editor(cur || seed ? bi('Edit item', 'تعديل الصنف') : bi('New item', 'صنف جديد'), seed ? 'الصنف ده في الكاشير بس. الحفظ هيضيفه لمنيو الموقع كمان' : 'يظهر في منيو الموقع وفي الكاشير',
       `${field('الاسم', 'name', p.name, { attrs: 'maxlength="120" required' })}${field('الوصف (اختياري)', 'description', p.description, { attrs: 'maxlength="500"' })}
        <div class="grid g2"><label class="field"><span>القسم</span><select class="select" name="section_id">${opts}</select></label>${field('السعر (ر.س)', 'price', p.price, { mono: 1, attrs: 'type="number" inputmode="decimal" min="0" max="10000" step="0.01" required' })}</div>
        ${imageField('صورة الصنف', p.image_url, cur ? p.id : '')}
        ${toggleRow('is_active', p.is_active !== false, 'ظاهر في المنيو', 'اقفله عشان تخفي الصنف من الموقع والكاشير')}${toggleRow('sold_out', !!p.sold_out, 'خلص مؤقتًا', 'يظهر للعميل «غير متاح» لحد ما ترجّعه')}`,
       { check: (v) => (!clean(v.name, 120) ? 'اكتب اسم الصنف' : !v.section_id ? 'اختر القسم' : !price(v.price) ? 'السعر لازم يكون رقم من 0 إلى 10000' : ''),
         run: async (v, file) => { let url = p.image_url || ''; if (file && file.size) url = await upload('product-images', p.id, file); await saveProduct(Object.assign({}, p, { name: v.name, description: v.description, section_id: v.section_id, price: Number(v.price), image_url: url, is_active: v.is_active, sold_out: v.sold_out })); },
-        done: cur ? 'تم حفظ الصنف' : 'تمت إضافة الصنف', log: (v) => (cur ? 'تعديل صنف: ' : 'صنف جديد: ') + clean(v.name, 60) + ' — ' + money(v.price) + ' ر.س' });
+        done: cur || seed ? 'تم حفظ الصنف' : 'تمت إضافة الصنف', log: (v) => (cur ? 'تعديل صنف: ' : seed ? 'صنف الكاشير اتضاف للموقع: ' : 'صنف جديد: ') + clean(v.name, 60) + ' — ' + money(v.price) + ' ر.س' });
+  }
+  // تأكيد الحذف: مرة واحدة بزرار أحمر، ومعاه البديل (الإخفاء) لو الصنف ممكن يرجع
+  function confirmDelete(title, note, go, local) {
+    const m = D.modal(`${D.head(title, local ? 'يرجع من زر Restore في صفحة Menu' : 'الحذف نهائي ومايترجعش')}<div class="modal__b grid" style="gap:10px"><div class="blind" style="color:var(--red)">${I('trash', 'sm')}<span>${note}</span></div>
+      <p class="muted">الفواتير والتقارير القديمة بتفضل باسمه.${local ? '' : ' لو هيرجع بعدين، اقفل «ظاهر في المنيو» من Edit بدل الحذف.'}</p></div>
+      <div class="modal__f"><button class="btn btn--ghost" data-close>${bi('Cancel', 'إلغاء')}</button><button class="btn btn--danger" data-go>${I('trash', 'sm')}${bi('Delete', 'حذف')}</button></div>`, { cls: 'modal--sm' });
+    const b = m.querySelector('[data-go]');
+    b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; const ok = await go(); b.disabled = false; if (ok !== false) m.close(); });
+    return m;
+  }
+  function delProduct(id, then) {
+    const p = data.products.find((x) => x.id === id); if (!p) return;
+    confirmDelete(bi('Delete item', 'حذف ' + esc(p.name)), 'الصنف هيتشال من منيو الموقع ومن الكاشير والكشك.',
+      async () => { const ok = await act(() => deleteProduct(p.id), 'تم حذف الصنف', 'حذف صنف: ' + clean(p.name, 60)); if (ok && then) then(); return ok; });
+  }
+  function delOffer(id, then) {
+    const o = data.offers.find((x) => x.id === id); if (!o) return;
+    confirmDelete(bi('Delete offer', 'حذف ' + esc(o.name)), 'العرض هيتشال من منيو الموقع ومن الكاشير والكشك.',
+      async () => { const ok = await act(() => deleteOffer(o.id), 'تم حذف العرض', 'حذف عرض: ' + clean(o.name, 60)); if (ok && then) then(); return ok; });
   }
   function editOffer(id) {
     const cur = id ? data.offers.find((x) => x.id === id) : null;
@@ -308,14 +341,14 @@
         <input class="input" data-q type="search" placeholder="ابحث باسم الصنف…" value="${esc(query)}" autocomplete="off"></div>
       <div class="adm-list">${list.length ? list.map((p, i) => `<div class="adm-row${p.is_active === false ? ' off' : ''}">${thumb(p.image_url, p.id)}
           <span class="adm-n"><b>${esc(p.name)}</b><small>${esc(secName(p.section_id))} · <span class="mono">${money(p.price)}</span> ر.س${p.is_active === false ? ' · مخفي' : ''}</small></span>
-          <span class="adm-a">${secFilter && !q ? rowBtns('products', p.id, i, list.length) : ''}<span class="adm-sw"><small>${p.sold_out ? 'خلص' : 'متاح'}</small>${sw('avail:' + p.id, !p.sold_out, 'متاح: ' + p.name)}</span><button class="btn btn--ghost btn--sm" data-edit="product:${esc(p.id)}">${bi('Edit', 'تعديل')}</button></span></div>`).join('') : empty('لا توجد أصناف بهذا البحث.')}</div>
+          <span class="adm-a">${secFilter && !q ? rowBtns('products', p.id, i, list.length) : ''}<span class="adm-sw"><small>${p.sold_out ? 'خلص' : 'متاح'}</small>${sw('avail:' + p.id, !p.sold_out, 'متاح: ' + p.name)}</span><button class="btn btn--ghost btn--sm" data-edit="product:${esc(p.id)}">${bi('Edit', 'تعديل')}</button><button class="btn btn--danger btn--sm" data-del="product:${esc(p.id)}" aria-label="حذف ${esc(p.name)}">${I('trash', 'sm')}${bi('Delete', 'حذف')}</button></span></div>`).join('') : empty('لا توجد أصناف بهذا البحث.')}</div>
       ${secFilter ? '' : '<p class="muted adm-hint">اختر قسمًا عشان ترتّب الأصناف داخله بالأسهم.</p>'}</div>`;
   }
   function tabOffers() {
     return `<div class="card"><div class="card__h"><h3><span class="label">Offers</span>${data.offers.length} عرض</h3><button class="btn btn--ink btn--sm" data-add="offer">${I('plus', 'sm')}${bi('Add offer', 'عرض جديد')}</button></div>
       <div class="adm-list">${data.offers.length ? data.offers.map((o, i) => `<div class="adm-row${o.is_active === false ? ' off' : ''}">${thumb(o.image_url, o.id)}
           <span class="adm-n"><b>${esc(o.name)}</b><small><span class="mono">${money(o.price)}</span> ر.س بدل <span class="mono">${money(o.original_price)}</span> · ${esc((o.parts || []).join(' + '))}</small></span>
-          <span class="adm-a">${rowBtns('offers', o.id, i, data.offers.length)}<span class="adm-sw"><small>${o.is_active === false ? 'متوقف' : 'شغّال'}</small>${sw('offer:' + o.id, o.is_active !== false, 'تشغيل العرض: ' + o.name)}</span><button class="btn btn--ghost btn--sm" data-edit="offer:${esc(o.id)}">${bi('Edit', 'تعديل')}</button></span></div>`).join('') : empty('لا توجد عروض بعد.')}</div></div>`;
+          <span class="adm-a">${rowBtns('offers', o.id, i, data.offers.length)}<span class="adm-sw"><small>${o.is_active === false ? 'متوقف' : 'شغّال'}</small>${sw('offer:' + o.id, o.is_active !== false, 'تشغيل العرض: ' + o.name)}</span><button class="btn btn--ghost btn--sm" data-edit="offer:${esc(o.id)}">${bi('Edit', 'تعديل')}</button><button class="btn btn--danger btn--sm" data-del="offer:${esc(o.id)}" aria-label="حذف ${esc(o.name)}">${I('trash', 'sm')}${bi('Delete', 'حذف')}</button></span></div>`).join('') : empty('لا توجد عروض بعد.')}</div></div>`;
   }
   function tabSections() {
     return `<div class="card"><div class="card__h"><h3><span class="label">Sections</span>${data.sections.length} قسم</h3><button class="btn btn--ink btn--sm" data-add="section">${I('plus', 'sm')}${bi('Add section', 'قسم جديد')}</button></div>
@@ -406,6 +439,7 @@
     if (t.closest('[data-reload]')) { act(async () => {}, 'تم تحديث البيانات', ''); return; }
     if ((b = t.closest('[data-add]'))) { ({ product: editProduct, offer: editOffer, section: editSection, point: editPoint })[b.dataset.add](''); return; }
     if ((b = t.closest('[data-edit]'))) { const [k, id] = b.dataset.edit.split(/:(.*)/); ({ product: editProduct, offer: editOffer, section: editSection, point: editPoint })[k](id); return; }
+    if ((b = t.closest('[data-del]'))) { const [k, id] = b.dataset.del.split(/:(.*)/); if (k === 'product') delProduct(id); else if (k === 'offer') delOffer(id); return; }
     if ((b = t.closest('[data-up]'))) { const [k, id] = b.dataset.up.split(/:(.*)/); move(k, id, -1); return; }
     if ((b = t.closest('[data-down]'))) { const [k, id] = b.dataset.down.split(/:(.*)/); move(k, id, 1); return; }
     if ((b = t.closest('[data-sw]'))) {
@@ -457,28 +491,57 @@
 
   /* زر «Add item» في صفحة Menu بالكاشير: نفس نموذج الصنف بتاع صفحة Website، فيتكتب في منيو الموقع
      والكاشير بيسحبه على طول. لو حساب الإدارة مش داخل على الجهاز، بيفتح صفحة Website عشان المدير يدخل مرة واحدة. */
-  async function addItem(c, sec) {
+  // فتح إدارة الموقع من صفحة Menu: يدخل بحساب الإدارة المحفوظ، ويحمّل أحدث بيانات، وبعدين ينفّذ fn
+  async function fromMenu(c, what, fn) {
     if (c) ctx = c;
-    if (!D.REAL) { D.toast('وضع التدريب لا يعدّل الموقع', 'اخرج من التدريب عشان تضيف صنف', { warn: 1, ic: 'lock' }); return; }
+    if (!D.REAL) { D.toast('وضع التدريب لا يعدّل الموقع', 'اخرج من التدريب عشان ' + what, { warn: 1, ic: 'lock' }); return; }
     if (busy) return;
     try {
       const a = await resolve();
       if (!a) {
         tab = 'items';
-        D.toast('ادخل حساب الإدارة مرة واحدة', 'بعدها زر Add item يفتح من صفحة Menu على طول', { ic: 'lock', ms: 6000 });
+        D.toast('ادخل حساب الإدارة مرة واحدة', 'بعدها الإضافة والتعديل والحذف تفتح من صفحة Menu على طول', { ic: 'lock', ms: 6000 });
         if (c && c.go) c.go('site');
         return;
       }
-      await load(); // دايمًا أحدث أقسام وترتيب قبل الإضافة
+      await load(); // دايمًا أحدث أقسام وترتيب قبل أي تعديل
       gate = 'ready';
-      editProduct('', sec);
+      fn();
     } catch (e) {
       const denied = e && (e.code === '42501' || /permission|jwt/i.test(String(e.message || '')));
       if (denied) { adm = null; data = null; gate = 'login'; tab = 'items'; if (c && c.go) { D.toast('ادخل حساب الإدارة', 'من صفحة Website', { ic: 'lock' }); c.go('site'); return; } }
       fail(e);
     }
   }
+  const addItem = (c, sec) => fromMenu(c, 'تضيف صنف', () => editProduct('', sec));
+  // صنف الكاشير (p.id = id قاعدة بيانات الموقع): صنف موقع، أو عرض، أو صنف في الكاشير بس
+  function seedOf(id) {
+    const lp = D.has(id) ? D.prod(id) : null;
+    if (!lp || lp.gone || id === 'site_item' || !/^[a-z0-9_-]{1,80}$/.test(id)) return null;
+    let pr = lp.price; try { pr = D.priceOf(D.state(), lp); } catch (e) { /* */ }
+    return { id, name: lp.online || lp.ar || '', description: lp.desc || '', section_id: lp.cat, price: pr };
+  }
+  const editItem = (c, id) => fromMenu(c, 'تعدّل الصنف', () => {
+    if (data.products.some((x) => x.id === id)) return editProduct(id);
+    if (data.offers.some((x) => x.id === id)) return editOffer(id);
+    const seed = seedOf(id);
+    if (seed && !(D.prod(id).offer)) return editProduct('', seed.section_id, seed);
+    D.toast('الصنف ده مش موجود في منيو الموقع', 'حدّث الصفحة وجرّب تاني', { warn: 1, ic: 'alert' });
+  });
+  const deleteItem = (c, id) => fromMenu(c, 'تحذف الصنف', () => {
+    const then = () => { const lp = D.PRODUCTS.find((x) => x.id === id); if (lp) lp.hide = 1; if (c && c.done) c.done(); };
+    if (data.products.some((x) => x.id === id)) return delProduct(id, then);
+    if (data.offers.some((x) => x.id === id)) return delOffer(id, then);
+    if (!D.has(id)) return;
+    // صنف في الكاشير بس (مش في منيو الموقع): بيتشال من الكاشير والكشك، ويرجع من نفس الصفحة
+    const lp = D.prod(id);
+    confirmDelete(bi('Delete item', 'حذف ' + esc(lp.ar)), 'الصنف ده في الكاشير بس ومش في منيو الموقع. هيتشال من البيع والكشك.', () => {
+      D.mutate((st) => { st.removed = Object.assign({}, st.removed, { [id]: Date.now() }); D.log(ctx.me(), 'menu', 'حذف صنف من الكاشير: ' + lp.ar); }, 'menu');
+      D.toast('تم حذف الصنف من الكاشير', 'يرجع من زر Restore في صفحة Menu', { ic: 'check', ms: 4000 });
+      if (c && c.done) c.done();
+    }, true);
+  });
 
   window.DARJ_PAGES = (window.DARJ_PAGES || []).concat([{ id: 'site', en: 'Website', ar: 'الموقع والأصناف', ic: 'globe', perm: 'settings', render }]);
-  window.DARJ_ADMIN = { addItem, test: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? { state: () => ({ gate, tab, own, email: admEmail, data }), reset() { adm = null; saved = null; own = false; data = null; gate = 'checking'; } } : null };
+  window.DARJ_ADMIN = { addItem, editItem, deleteItem, test: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? { state: () => ({ gate, tab, own, email: admEmail, data }), reset() { adm = null; saved = null; own = false; data = null; gate = 'checking'; } } : null };
 })();

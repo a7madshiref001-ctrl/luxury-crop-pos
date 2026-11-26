@@ -15,7 +15,7 @@
   const priceOf = (p) => D.priceOf(S(), p);
   const avail = (p) => S().avail[p.id] !== false;
   const cats = () => {
-    const cs = D.CATS.filter((c) => D.PRODUCTS.some((p) => p.cat === c.id));
+    const cs = D.CATS.filter((c) => D.PRODUCTS.some((p) => p.cat === c.id && D.listed(p)));
     const off = cs.filter((c) => c.id === 'offers');
     return off.concat(cs.filter((c) => c.id !== 'offers'));
   };
@@ -28,7 +28,7 @@
 
   /* ---------- screens ---------- */
   function hello() {
-    const pics = D.PRODUCTS.filter((p) => D.img(p) && avail(p)).slice(0, 40);
+    const pics = D.PRODUCTS.filter((p) => D.listed(p) && D.img(p) && avail(p)).slice(0, 40);
     const pick = [0, 7, 15, 24, 31, 38].map((i) => pics[i % (pics.length || 1)]).filter(Boolean);
     const closed = !cfg().on;
     root.innerHTML = `<div class="kh">
@@ -48,7 +48,7 @@
   function menu() {
     const cs = cats();
     if (!cat || !cs.some((c) => c.id === cat)) cat = cs[0] && cs[0].id;
-    const items = D.PRODUCTS.filter((p) => p.cat === cat);
+    const items = D.PRODUCTS.filter((p) => p.cat === cat && D.listed(p));
     const c0 = cs.find((c) => c.id === cat) || {};
     root.innerHTML = `<div class="km${openCart ? ' cart-open' : ''}">
       <header class="km__top">${D.brand('Self-order')}<div class="seg" id="ty"><button data-ty="dinein" class="${type === 'dinein' ? 'on' : ''}">${I('table', 'sm')} Dine in · محلي</button><button data-ty="takeaway" class="${type === 'takeaway' ? 'on' : ''}">${I('bag', 'sm')} Takeaway · سفري</button></div><span class="km__sp"></span>${L.pill()}<button class="btn btn--ghost btn--sm" data-a="restart">${I('refund', 'sm')} ${bi('Start over', 'ابدأ من جديد')}</button></header>

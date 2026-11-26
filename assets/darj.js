@@ -142,6 +142,9 @@
   // صنف اتضاف في الموقع بعد آخر تحديث لمنيو الكاشير: بيظهر في الطلب باسمه كملاحظة، ومش موجود في شاشة البيع
   D.SITE_ITEM = { id: 'site_item', cat: '_site', ar: 'صنف من الموقع', online: 'صنف من الموقع', en: 'Website item', price: 0, drink: true, station: 'bar', mods: [], r: {}, pop: 0 };
   D.has = (id) => id === 'site_item' || D.PRODUCTS.some((p) => p.id === id);
+  // صنف اتشال أو اتخفى من منيو الموقع (p.hide من livemenu)، أو المدير حذفه من الكاشير (removed): مايظهرش للبيع،
+  // وبيفضل في D.PRODUCTS عشان الفواتير القديمة والمرتجعات تفضل باسمه
+  D.listed = (p) => !!p && !p.hide && !((D.state().removed || {})[p.id]);
   // صنف اتشال من المنيو بعد ما اتباع: الفواتير القديمة والمرتجعات والتحضير لازم تفضل شغالة
   const gone = (id) => ({ id, cat: '_gone', ar: 'صنف محذوف من المنيو', en: 'Removed item', price: 0, mods: [], r: {}, pop: 0, gone: 1 });
   D.prod = (id) => D.PRODUCTS.find((p) => p.id === id) || (id === 'site_item' ? D.SITE_ITEM : gone(id));

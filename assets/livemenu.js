@@ -106,6 +106,17 @@
       }
     });
 
+    // صنف اتحذف أو اتخفى من الموقع: يختفي من البيع والكشك وصفحة Menu (p.hide)، ويفضل معروف للفواتير القديمة.
+    // الأصناف اللي عمرها ما كانت في الموقع (موجودة في الكاشير بس) مابتتلمسش.
+    var keptId = {}; (cat.kept || []).forEach(function (r) { if (r && r.id) keptId[r.id] = 1; });
+    var offLive = {}; (cat.offers || []).forEach(function (r) { if (r && r.id && r.is_active !== false) offLive[r.id] = 1; });
+    var offGone = {}; (cat.goneOffers || []).forEach(function (id) { offGone[id] = 1; });
+    var hideIt = function (p, h) { if (!!p.hide !== h) { if (h) p.hide = 1; else delete p.hide; n++; } };
+    prods.forEach(function (p) {
+      if (p.offer) { if (offLive[p.id]) hideIt(p, false); else if (offGone[p.id]) hideIt(p, true); return; }
+      if (live[p.id]) hideIt(p, false); else if (keptId[p.id]) hideIt(p, true);
+    });
+
     // العروض
     (cat.offers || []).forEach(function (r) {
       if (!r || !r.id || r.is_active === false) return;
@@ -153,6 +164,11 @@
       var kept = {};
       ((prev && prev.kept) || []).concat((prev && prev.products) || []).forEach(function (r) { if (r && r.id && !now[r.id]) kept[r.id] = r; });
       next.kept = Object.keys(kept).slice(-150).map(function (k) { return kept[k]; });
+      // نفس الفكرة للعروض: عرض كان في الموقع واتشال يختفي من الكاشير
+      var offNow = {}; next.offers.forEach(function (r) { offNow[r.id] = 1; });
+      var gone = {};
+      ((prev && prev.goneOffers) || []).concat(((prev && prev.offers) || []).map(function (r) { return r && r.id; })).forEach(function (id) { if (id && !offNow[id]) gone[id] = 1; });
+      next.goneOffers = Object.keys(gone).slice(-60);
       next.at = Date.now();
       write(next);
       var n = apply(next);
