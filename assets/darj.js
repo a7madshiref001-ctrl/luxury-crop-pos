@@ -574,6 +574,19 @@
     return D.r2(cash);
   }
   D.expectedCash = expectedCash;
+  // المتوقع على ماكينة الشبكة: مدى وApple Pay وSTC Pay المسجّلة على الكاشير في الوردية، ناقص المرتجع على البطاقة.
+  // طلب الكشك اللي اتدفع على الكشك نفسه بيروح على ماكينة الكشك، فمش محسوب على ماكينة الكاشير.
+  D.CARD = ['mada', 'apple', 'stc'];
+  D.refundCard = (r) => (r.parts ? r.parts.filter((p) => D.CARD.includes(p.m)).reduce((a, p) => a + p.a, 0) : D.CARD.includes(r.m) ? r.a : 0);
+  D.expectedCard = (S, sh) => {
+    let a = 0;
+    S.orders.forEach((o) => {
+      if (o.ch === 'kiosk' && !o.payFirst) return;
+      if (o.shift === sh.id && o.status !== 'rejected') a += (o.pays || []).filter((p) => D.CARD.includes(p.m)).reduce((x, p) => x + p.a, 0);
+      (o.refunds || []).forEach((r) => { if (r.shift === sh.id) a -= D.refundCard(r); });
+    });
+    return D.r2(a);
+  };
   D.shiftStats = (S, sh) => {
     const os = S.orders.filter((o) => o.shift === sh.id && o.status !== 'rejected');
     const by = { cash: 0, mada: 0, apple: 0, stc: 0, online: 0, credit: 0 };
@@ -582,7 +595,7 @@
     const disc = os.reduce((a, o) => a + D.calc(S, o.lines, o.disc).disc + D.calc(S, o.lines, null).lineDisc, 0);
     const total = os.reduce((a, o) => a + o.total, 0);
     const payouts = S.payouts.filter((p) => p.shift === sh.id).reduce((a, p) => a + p.a, 0);
-    return { count: os.length, total: D.r2(total), vat: D.r2(os.reduce((a, o) => a + o.vat, 0)), by, refunds: D.r2(refunds), disc: D.r2(disc), payouts: D.r2(payouts), expected: expectedCash(S, sh) };
+    return { count: os.length, total: D.r2(total), vat: D.r2(os.reduce((a, o) => a + o.vat, 0)), by, refunds: D.r2(refunds), disc: D.r2(disc), payouts: D.r2(payouts), expected: expectedCash(S, sh), expCard: D.expectedCard(S, sh) };
   };
   // كشف اليوم: كل فواتير يوم الشغل الحالي (من التصفير للتصفير) — من غير الملغي والتجريبي واللي لسه ما اتدفعش
   D.dayStats = (S) => {
@@ -1148,19 +1161,25 @@
       ${CFG.poweredBy === false ? '' : '<div class="rc-foot">Powered by <b>DARJ</b></div>'}
     </div>`;
   };
-  D.zHTML = (sh, st) => {
+  // عجز/زيادة/مطابق — ولو الإقفال فيه ماكينة الشبكة كمان، بيتقال الفرق في إيه (الكاش ولا الشبكة)
+  D.varLabel = (v, w) => (v < 0 ? (w ? 'عجز في ' + w : 'عجز') : v > 0 ? (w ? 'زيادة في ' + w : 'زيادة') : (w ? w + ' مطابق' : 'مطابق'));
+  D.zHTML = (sh, st, opt) => {
     const by = st.by;
     const row = (a, b) => `<div class="rc-kv"><span>${a}</span><span>${b}</span></div>`;
+    // تقرير X للكاشير وقت القفل الأعمى: مبالغ الكاش والشبكة مخفية لحد الإقفال
+    const hid = (opt && opt.blind) ? () => '••••' : D.fmt;
+    const card = sh.close && sh.cardCounted != null;
     return `${rcOpen(D.rc(), { print: true })}
       ${rcHead(D.rc(), false)}
       <hr class="rc-hr"><div class="rc-c rc-t">${sh.close ? 'تقرير Z — إقفال وردية' : 'تقرير X — منتصف الوردية'}<br><span class="mono rc-sub">${sh.z || 'X-' + D.time24(Date.now()).replace(':', '')}</span></div><hr class="rc-hr">
       ${row('الكاشير', `<span style="font-family:var(--f)">${D.esc(D.staff(sh.user).short)} · كاشير ${sh.reg}</span>`)}
       ${row('من', `${D.dateNum(sh.open)} ${D.time24(sh.open)}`)}${row('إلى', sh.close ? `${D.dateNum(sh.close)} ${D.time24(sh.close)}` : 'مفتوحة')}
       <hr class="rc-hr">${row('عدد الفواتير', st.count)}${row('إجمالي المبيعات', D.fmt(st.total))}${D.vatOn() || st.vat ? row('منها ضريبة 15%', D.fmt(st.vat)) : ''}${row('الخصومات', D.fmt(st.disc))}${row('المرتجعات', D.fmt(st.refunds))}
-      <hr class="rc-hr">${row('كاش', D.fmt(by.cash))}${row('مدى', D.fmt(by.mada))}${row('Apple Pay', D.fmt(by.apple))}${row('STC Pay', D.fmt(by.stc))}${row('أونلاين', D.fmt(by.online))}
+      <hr class="rc-hr">${row('كاش', hid(by.cash))}${row('مدى', hid(by.mada))}${row('Apple Pay', hid(by.apple))}${row('STC Pay', hid(by.stc))}${row('أونلاين', D.fmt(by.online))}
       <hr class="rc-hr">${row('عهدة البداية', D.fmt(sh.float))}${row('مصروفات من الدرج', '-' + D.fmt(st.payouts))}
-      ${sh.close ? `${row('المتوقع في الدرج', D.fmt(sh.expected))}${row('المعدود فعلًا', D.fmt(sh.counted))}<div class="rc-kv rc-tot"><span>${sh.variance < 0 ? 'عجز' : sh.variance > 0 ? 'زيادة' : 'مطابق'}</span><span>${D.fmt(Math.abs(sh.variance))}</span></div>` : ''}
-      <div class="rc-foot">${sh.close ? 'أُقفلت بقفل أعمى — عدّ الكاشير الدرج دون رؤية المتوقع' : 'تقرير X لا يُصفّر العدادات'}${CFG.poweredBy === false ? '' : '<br>Powered by <b>DARJ</b>'}</div>
+      ${sh.close ? `${row('المتوقع في الدرج', D.fmt(sh.expected))}${row(card ? 'النقد في الدرج (كتبه الكاشير)' : 'المعدود فعلًا', D.fmt(sh.counted))}<div class="rc-kv rc-tot"><span>${D.varLabel(sh.variance, card ? 'الكاش' : '')}</span><span>${D.fmt(Math.abs(sh.variance))}</span></div>` : ''}
+      ${card ? `<hr class="rc-hr">${row('المسجّل على الشبكة في الكاشير', D.fmt(sh.cardExpected))}${row('إجمالي ماكينة الشبكة', D.fmt(sh.cardCounted))}<div class="rc-kv rc-tot"><span>${D.varLabel(sh.cardVariance, 'الشبكة')}</span><span>${D.fmt(Math.abs(sh.cardVariance))}</span></div>` : ''}
+      <div class="rc-foot">${sh.close ? (card ? 'أُقفلت بقفل أعمى — الكاشير كتب الدرج والماكينة دون رؤية المتوقع' : 'أُقفلت بقفل أعمى — عدّ الكاشير الدرج دون رؤية المتوقع') : 'تقرير X لا يُصفّر العدادات'}${CFG.poweredBy === false ? '' : '<br>Powered by <b>DARJ</b>'}</div>
     </div>`;
   };
 

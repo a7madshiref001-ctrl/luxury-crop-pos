@@ -1290,8 +1290,8 @@
       </div>
       <div class="grid g2" style="margin-top:14px;align-items:start">
         <div class="card"><div class="card__h"><h3><span class="label">By tender</span>المبيعات حسب طريقة الدفع</h3></div>
-          <div class="mix">${['mada', 'apple', 'stc', 'online', 'cash'].map((k) => { const v = st.by[k]; const hide = k === 'cash' && !seeExp; return `<div class="mix__row"><span>${D.PAY[k].ar}</span><span class="bar"><i style="width:${hide ? 0 : (v / (st.total || 1) * 100).toFixed(1)}%"></i></span><span class="num">${hide ? 'مخفي' : fmt(v)}</span></div>`; }).join('')}</div>
-          <p class="muted" style="font-size:12px;margin-top:12px">مدى وApple Pay وSTC Pay تُقفل من تسوية جهاز الشبكة، فلا تحتاج عدًّا يدويًا.</p></div>
+          <div class="mix">${['mada', 'apple', 'stc', 'online', 'cash'].map((k) => { const v = st.by[k]; const hide = !seeExp && (k === 'cash' || (TOTALS && D.CARD.includes(k))); return `<div class="mix__row"><span>${D.PAY[k].ar}</span><span class="bar"><i style="width:${hide ? 0 : (v / (st.total || 1) * 100).toFixed(1)}%"></i></span><span class="num">${hide ? 'مخفي' : fmt(v)}</span></div>`; }).join('')}</div>
+          <p class="muted" style="font-size:12px;margin-top:12px">${TOTALS ? 'في الإقفال بتكتب النقد اللي في الدرج وإجمالي ماكينة الشبكة، والمتوقع بيظهر بعد ما تكمّل.' : 'مدى وApple Pay وSTC Pay تُقفل من تسوية جهاز الشبكة، فلا تحتاج عدًّا يدويًا.'}</p></div>
         <div class="card"><div class="card__h"><h3><span class="label">Paid-outs</span>مصروفات من الدرج</h3><span class="pill">${fmt(st.payouts)} ر.س</span></div>
           ${s.payouts.filter((p) => p.shift === sh.id).map((p) => `<div class="set-row"><span><b>${esc(p.why)}</b><small>${p.id} · ${D.time(p.ts)} · ${esc(D.staff(p.user).short)}${p.appr ? ' · وافق ' + esc(D.staff(p.appr).short) : ''}</small></span>${money(p.a)}</div>`).join('') || '<div class="empty" style="padding:20px">لا توجد مصروفات في هذه الوردية</div>'}</div>
       </div>` : `<div class="card empty">${I('drawer')}<b style="color:var(--ink-2)">الكاشير 1 مقفول</b><span>افتح وردية جديدة بعهدة البداية لتبدأ البيع.</span></div>`}
@@ -1299,7 +1299,7 @@
       ${dayCard}
       <h3 style="margin:24px 0 10px;font-size:15px">سجل ورديات اليوم</h3>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>الوردية</th><th>الكاشير</th><th>من</th><th>إلى</th><th class="r">المبيعات</th><th class="r">الفرق</th><th></th></tr></thead><tbody>
-      ${hist.map((h) => { const t = D.shiftStats(s, h); return `<tr><td class="mono">${h.z || (h.close ? '' : 'مفتوحة')}</td><td>${esc(D.staff(h.user).short)} · كاشير ${h.reg}</td><td class="nw">${esc(D.dateArS(h.open))} · ${D.time(h.open)}</td><td class="nw">${h.close ? (D.dateNum(h.close) !== D.dateNum(h.open) ? esc(D.dateArS(h.close)) + ' · ' : '') + D.time(h.close) : '—'}</td><td class="r">${money(t.total)}</td><td class="r">${h.close ? `<span class="pill ${h.variance < 0 ? 'pill--red' : h.variance > 0 ? 'pill--amber' : 'pill--go'}">${h.variance < 0 ? 'عجز ' : h.variance > 0 ? 'زيادة ' : 'مطابق '}${h.variance ? fmt(Math.abs(h.variance)) : ''}</span>` : '—'}</td><td>${h.close ? `<button class="btn btn--soft btn--sm" data-z="${h.id}">Z</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+      ${hist.map((h) => { const t = D.shiftStats(s, h); return `<tr><td class="mono">${h.z || (h.close ? '' : 'مفتوحة')}</td><td>${esc(D.staff(h.user).short)} · كاشير ${h.reg}</td><td class="nw">${esc(D.dateArS(h.open))} · ${D.time(h.open)}</td><td class="nw">${h.close ? (D.dateNum(h.close) !== D.dateNum(h.open) ? esc(D.dateArS(h.close)) + ' · ' : '') + D.time(h.close) : '—'}</td><td class="r">${money(t.total)}</td><td class="r">${h.close ? (h.cardCounted != null ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${varPill(h.variance, 'الكاش')}${varPill(h.cardVariance, 'الشبكة')}</span>` : varPill(h.variance)) : '—'}</td><td>${h.close ? `<button class="btn btn--soft btn--sm" data-z="${h.id}">Z</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
     if ($('#x', view)) $('#x', view).addEventListener('click', () => zModal(sh, false));
     if ($('#po', view)) $('#po', view).addEventListener('click', openPayout);
     if ($('#close', view)) $('#close', view).addEventListener('click', closeShift);
@@ -1308,8 +1308,10 @@
   }
   function zModal(sh, isZ) {
     const s = S(); const st = D.shiftStats(s, sh);
-    const m = D.modal(`${D.head(isZ ? `تقرير ${sh.z}` : 'تقرير X', isZ ? 'إقفال الوردية — مطبوع ومحفوظ' : 'لقطة من منتصف الوردية — لا تُصفّر العدادات')}<div class="modal__b"><div class="rc-stage">${D.zHTML(sh, st)}</div></div><div class="modal__f"><button class="btn btn--ghost" id="pz">${I('print', 'sm')} اطبع</button><button class="btn btn--ink" data-close>تمام</button></div>`, { cls: 'modal--sm' });
-    $('#pz', m).addEventListener('click', () => D.print(D.zHTML(sh, st)));
+    // القفل الأعمى بالإجماليات: تقرير X للكاشير مايكشفش الكاش ولا الشبكة قبل الإقفال
+    const zo = { blind: TOTALS && !isZ && !sh.close && can('expected') !== 1 };
+    const m = D.modal(`${D.head(isZ ? `تقرير ${sh.z}` : 'تقرير X', isZ ? 'إقفال الوردية — مطبوع ومحفوظ' : 'لقطة من منتصف الوردية — لا تُصفّر العدادات')}<div class="modal__b"><div class="rc-stage">${D.zHTML(sh, st, zo)}</div></div><div class="modal__f"><button class="btn btn--ghost" id="pz">${I('print', 'sm')} اطبع</button><button class="btn btn--ink" data-close>تمام</button></div>`, { cls: 'modal--sm' });
+    $('#pz', m).addEventListener('click', () => D.print(D.zHTML(sh, st, zo)));
   }
   function openPayout() {
     const m = D.modal(`${D.head('مصروف من الدرج', 'يُخصم من المتوقع في الدرج ويُسجَّل برقم إيصال')}
@@ -1326,7 +1328,78 @@
   }
   const DENOMS = [500, 200, 100, 50, 20, 10, 5, 1, .5, .25];
   const NOTE = { 500: '#2E5E9E', 200: '#7A7436', 100: '#A8322B', 50: '#2C7A55', 20: '#2A8C8C', 10: '#7A5236', 5: '#6E4A8E' };
-  function closeShift() {
+  // DARJ_CONFIG.closeCount = 'totals': الإقفال بالإجماليات بدل عدّ الفئات — الكاشير يكتب النقد اللي في الدرج
+  // وإجمالي ماكينة الشبكة، والاتنين أعمى (المتوقع مخفي لحد ما يكمّل)
+  const TOTALS = D.CFG.closeCount === 'totals';
+  const varCls = (v) => (Math.abs(v) < .01 ? 'ok' : v < 0 ? 'short' : 'over');
+  const varPill = (v, w) => `<span class="pill ${v < 0 ? 'pill--red' : v > 0 ? 'pill--amber' : 'pill--go'}">${D.varLabel(v, w)}${v ? ' ' + fmt(Math.abs(v)) : ''}</span>`;
+  // أرقام عربي أو فاصلة عربي من كيبورد الجوال → رقم
+  const amt = (raw) => { const t = String(raw || '').trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g, '.'); return t === '' || isNaN(Number(t)) ? null : D.r2(Number(t)); };
+  function closeShift() { if (TOTALS) closeShiftTotals(); else closeShiftDenoms(); }
+  function closeShiftTotals() {
+    const s = S(); const sh = D.openShift(s, 1); const st = D.shiftStats(s, sh);
+    const val = { cash: '', card: '' };
+    const m = D.modal(`${D.head(bi('Close shift', 'إقفال الوردية'), 'اكتب اللي في الدرج واللي على ماكينة الشبكة — المتوقع مش هيظهر إلا بعد ما تكمّل')}
+      <div class="modal__b" id="cb"></div>`, { cls: 'modal--wide', sticky: true });
+    const held = (s.holds || []).length;
+    const unpaid = s.orders.filter((o) => o.unpaid && !o.cancelled && !['rejected', 'cancelled'].includes(o.status)).length;
+    const openWarn = held || unpaid ? `<div class="blind" style="margin-bottom:12px;color:var(--amber)">${I('alert', 'sm')}<span><b>Before you close · قبل الإقفال:</b> ${[held ? `${held} طلب معلّق في السلة` : '', unpaid ? `${unpaid} طلب لم يُحصَّل بعد` : ''].filter(Boolean).join(' · ')}. يمكنك المتابعة، وستبقى هذه الطلبات مفتوحة للوردية التالية.</span></div>` : '';
+    const STEPS = [['Count', 'العدّ'], ['Compare', 'المقارنة'], ['Z report', 'التقرير']];
+    function step1() {
+      $('#cb', m).innerHTML = `${stepper(STEPS, 0)}${openWarn}<div class="blind" style="margin-bottom:12px">${I('eyeoff', 'sm')}<span><b>Blind close · قفل أعمى:</b> اكتب المبلغين زي ما هم بالظبط. المتوقع مخفي لحد ما تضغط Continue.</span></div>
+        <div class="grid g2 ctot">
+          <label class="ctot__f"><span class="ctot__h">${I('cash', 'sm')}${bi('Cash in drawer', 'النقد الموجود في الدرج الآن، مع الفكّة')}</span><input class="input amount-in" id="tCash" inputmode="decimal" autocomplete="off" value="${esc(val.cash)}" placeholder="0.00"></label>
+          <label class="ctot__f"><span class="ctot__h">${I('card', 'sm')}${bi('Card machine', 'إجمالي ماكينة الشبكة من تقرير التسوية')}</span><input class="input amount-in" id="tCard" inputmode="decimal" autocomplete="off" value="${esc(val.card)}" placeholder="0.00"><small class="muted">مدى وApple Pay وSTC Pay مع بعض</small></label>
+        </div><div id="tErr"></div>
+        <div class="modal__f" style="padding:16px 0 0;position:static"><button class="btn btn--ghost" data-x>إلغاء</button><button class="btn btn--ink btn--lg" id="c1">${bi('Continue', 'تكملة')}</button></div>`;
+      $('#tCash', m).addEventListener('input', (e) => { val.cash = e.target.value; });
+      $('#tCard', m).addEventListener('input', (e) => { val.card = e.target.value; });
+      $('#tCash', m).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#tCard', m).focus(); });
+      $('#tCard', m).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#c1', m).click(); });
+      $('[data-x]', m).addEventListener('click', () => m.close());
+      $('#c1', m).addEventListener('click', () => {
+        const miss = amt(val.cash) === null ? '#tCash' : amt(val.card) === null ? '#tCard' : '';
+        if (miss) { $('#tErr', m).innerHTML = `<div class="blind" style="color:var(--red);margin-top:10px">${I('alert', 'sm')}<span>${miss === '#tCash' ? 'اكتب النقد اللي في الدرج' : 'اكتب إجمالي ماكينة الشبكة'} — واكتب 0 لو مفيش</span></div>`; $(miss, m).focus(); return; }
+        step2();
+      });
+      setTimeout(() => $(val.cash === '' ? '#tCash' : '#tCard', m).focus(), 60);
+    }
+    function step2() {
+      const c = amt(val.cash), exp = st.expected, v = D.r2(c - exp), cls = varCls(v);
+      const k = amt(val.card), ek = st.expCard, vk = D.r2(k - ek), clsK = varCls(vk);
+      const cardBy = D.CARD.filter((x) => st.by[x]).map((x) => `${D.PAY[x].ar} ${fmt(st.by[x])}`).join(' · ');
+      const box = (x, cl, w) => `<div class="var-box ${cl}"><span class="label" style="color:inherit">${cl === 'ok' ? 'Balanced' : cl === 'short' ? 'Short' : 'Over'}</span><b>${fmt(Math.abs(x))}</b><span>${D.varLabel(x, w)}</span></div>`;
+      $('#cb', m).innerHTML = `${stepper(STEPS, 1)}
+        <h3 class="wz-h">${I('cash', 'sm')} Cash · الكاش</h3>
+        <div class="grid g3 wz" style="align-items:stretch">
+          <div class="pay__due"><span class="label">In drawer</span><span>${money(c)}</span><span class="rem">اللي كتبته في الدرج</span></div>
+          <div class="pay__due"><span class="label">Expected</span><span>${money(exp)}</span><span class="rem">العهدة ${fmt(sh.float)} + كاش ${fmt(st.by.cash)}${st.payouts ? ` − مصروفات ${fmt(st.payouts)}` : ''}</span></div>
+          ${box(v, cls, 'الكاش')}</div>
+        <h3 class="wz-h" style="margin-top:16px">${I('card', 'sm')} Card machine · ماكينة الشبكة</h3>
+        <div class="grid g3 wz" style="align-items:stretch">
+          <div class="pay__due"><span class="label">Machine</span><span>${money(k)}</span><span class="rem">اللي كتبته من الماكينة</span></div>
+          <div class="pay__due"><span class="label">Expected</span><span>${money(ek)}</span><span class="rem">${cardBy ? 'المسجّل على الكاشير: ' + cardBy : 'مفيش دفع بالشبكة على الكاشير'}</span></div>
+          ${box(vk, clsK, 'الشبكة')}</div>
+        ${cls !== 'ok' || clsK !== 'ok' ? `<label class="field" style="margin-top:14px"><span>ملاحظة على الفرق (تظهر للمدير)</span><input class="input" id="vn" placeholder="مثلًا: عملية شبكة اتسجلت كاش"></label>` : ''}
+        <div class="modal__f" style="padding:16px 0 0;position:static"><button class="btn btn--ghost" id="back">${bi('Back', 'رجوع للتعديل')}</button><button class="btn btn--go btn--lg" id="c2">${I('print', 'sm')}${bi('Approve & print Z', 'اعتماد وطباعة التقرير')}</button></div>`;
+      $('#back', m).addEventListener('click', step1);
+      $('#c2', m).addEventListener('click', () => {
+        const note = $('#vn', m) ? $('#vn', m).value.trim() : '';
+        const say = (x, w) => (Math.abs(x) < .01 ? D.varLabel(0, w) : D.varLabel(x, w) + ' ' + fmt(Math.abs(x)) + ' ر.س');
+        let closed;
+        D.mutate((s2) => {
+          const x = D.openShift(s2, 1); x.close = Date.now(); x.expected = exp; x.counted = c; x.variance = v; x.cardExpected = ek; x.cardCounted = k; x.cardVariance = vk;
+          x.z = 'Z-' + (++s2.seq.z); x.closedBy = me; x.note = note; closed = x;
+          D.log(me, 'shift', `قفل الوردية — ${say(v, 'الكاش')} · ${say(vk, 'الشبكة')} (${x.z})`, null, cls === 'ok' && clsK === 'ok' ? 'info' : 'warn');
+        }, 'shift');
+        m.close();
+        zModal(closed, true);
+        render();
+      });
+    }
+    step1();
+  }
+  function closeShiftDenoms() {
     const s = S(); const sh = D.openShift(s, 1); const st = D.shiftStats(s, sh);
     const cnt = {};
     const m = D.modal(`${D.head(bi('Close shift', 'إقفال الوردية'), 'عدّ النقد الموجود في الدرج — لن يظهر المبلغ المتوقع إلا بعد انتهاء العدّ')}
@@ -2439,10 +2512,11 @@
     { id: 'shift', en: 'Close the shift', ar: 'قفل أعمى وتقرير Z', ic: 'lock', min: 2,
       setup() { ensureShift(); go('shift'); },
       steps: [
-        { sel: '#close', en: 'Close shift', ar: 'آخر الوردية: اضغط Close shift.', wait: () => has('.modal .denoms') },
-        { sel: '.modal .denoms', en: 'Blind count', ar: 'اكتب عدد كل فئة — المبلغ المتوقع مخفي حتى تنتهي.', next: 1 },
-        { sel: '.modal #c1', en: 'Confirm', ar: 'أكّد العدّ.', wait: () => has('.modal .var-box') },
-        { sel: '.modal .var-box', en: 'Over / short', ar: 'الآن فقط يظهر العجز أو الزيادة.', next: 1 },
+        { sel: '#close', en: 'Close shift', ar: 'آخر الوردية: اضغط Close shift.', wait: () => has(TOTALS ? '.modal .ctot' : '.modal .denoms') },
+        TOTALS ? { sel: '.modal .ctot', en: 'Blind count', ar: 'اكتب النقد اللي في الدرج، وإجمالي ماكينة الشبكة من تقرير التسوية — المتوقع مخفي.', next: 1 }
+          : { sel: '.modal .denoms', en: 'Blind count', ar: 'اكتب عدد كل فئة — المبلغ المتوقع مخفي حتى تنتهي.', next: 1 },
+        { sel: '.modal #c1', en: TOTALS ? 'Continue' : 'Confirm', ar: TOTALS ? 'اضغط تكملة.' : 'أكّد العدّ.', wait: () => has('.modal .var-box') },
+        { sel: '.modal .var-box', en: 'Over / short', ar: TOTALS ? 'الآن بس يظهر العجز أو الزيادة — في الكاش وفي الشبكة.' : 'الآن فقط يظهر العجز أو الزيادة.', next: 1 },
         { sel: '.modal #c2', en: 'Z report', ar: 'اعتمد واطبع تقرير Z.', wait: () => !has('.modal .var-box') && has('.modal .receipt') },
         { sel: '.modal .receipt', en: 'Z report', ar: 'تقرير الإقفال: المبيعات بكل طريقة دفع، والعجز أو الزيادة.', next: 1 },
         { sel: '.modal [data-close]', en: 'Close', ar: 'أغلق التقرير.', wait: () => !has('.ovl') },

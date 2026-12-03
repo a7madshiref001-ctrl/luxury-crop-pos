@@ -531,6 +531,12 @@ kbd{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radi
 .var-box.ok{background:var(--go-50);color:var(--go-ink)}
 .var-box.short{background:var(--red-50);color:var(--red)}
 .var-box.over{background:var(--amber-50);color:var(--amber)}
+.ctot{gap:10px}
+.ctot__f{display:grid;gap:10px;padding:14px;border-radius:16px;background:var(--paper);align-content:start}
+.ctot__h{display:flex;align-items:center;gap:8px}
+.ctot__h .bi small{font-size:12px}
+.ctot__f small.muted{font-size:12px;text-align:center}
+.ctot__f .amount-in{background:#fff}
 .blind{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--paper);font-size:12.5px;color:var(--ink-2)}
 
 /* ---------- chart ---------- */

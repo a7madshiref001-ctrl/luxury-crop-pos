@@ -352,7 +352,8 @@
     if (rep) {
       const t = D.shiftStats(s, rep); const by = {}; Object.keys(t.by).forEach((k) => { if (t.by[k]) by[k] = t.by[k]; });
       shiftRep = { id: rep.id, reg: rep.reg || 1, by: names[rep.user] || '', open: rep.open, close: rep.close || 0, z: rep.z || '', float: rep.float, count: t.count, total: t.total, refunds: t.refunds, net: D.r2(t.total - t.refunds), pays: by, payouts: t.payouts,
-        expected: rep.close ? rep.expected : t.expected, counted: rep.close ? rep.counted : null, variance: rep.close ? rep.variance : null, closedBy: rep.closedBy ? names[rep.closedBy] || '' : '' };
+        expected: rep.close ? rep.expected : t.expected, counted: rep.close ? rep.counted : null, variance: rep.close ? rep.variance : null, closedBy: rep.closedBy ? names[rep.closedBy] || '' : '',
+        cardExpected: rep.close && rep.cardCounted != null ? rep.cardExpected : null, cardCounted: rep.close && rep.cardCounted != null ? rep.cardCounted : null, cardVariance: rep.close && rep.cardCounted != null ? rep.cardVariance : null };
     }
     return { v: 1, day: s.day, at: Date.now(), store: D.STORE.nameAr, sum, from: D.bizStart(Date.now()), hours: D.dayHours(), shiftRep, top: Object.values(items).sort((a, b) => b.q - a.q).slice(0, 6), inv, names, who: hubWho(),
       shift: sh ? { by: names[sh.user] || '', open: sh.open, float: sh.float, expected: D.expectedCash(s, sh) } : null, soldOut: Object.keys(s.avail || {}).filter((k) => s.avail[k] === false).length, lastInv: s.seq.inv || 0 };

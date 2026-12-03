@@ -59,13 +59,17 @@
     };
     const duty = !w ? '' : `<div class="ph__c"><h3>On duty · مين شغّال الآن</h3>${who}${w.prep ? dutyRow('bar') + dutyRow('kitchen') : ''}</div>`;
     const sr = (a, b, sub, cls) => `<div class="ph__r${cls ? ' ' + cls : ''}"><span>${a}${sub ? `<small>${sub}</small>` : ''}</span><b>${b}</b></div>`;
+    const card = !!(R && R.close && R.cardCounted != null);
+    const vl = (v, w) => (v < 0 ? (w ? 'عجز في ' + w : 'عجز') : v > 0 ? (w ? 'زيادة في ' + w : 'زيادة') : (w ? w + ' مطابق' : 'مطابق'));
     const shiftCard = !R ? '' : `<div class="ph__big ph__big--sh"><small>Shift report · كشف الوردية · ${R.close ? 'اتقفلت' + (R.z ? ' ' + esc(R.z) : '') : 'مفتوحة الآن'}${R.reg > 1 ? ' · كاشير ' + R.reg : ''}</small><b>${money(R.net)}</b>`
       + `<span>صافي مبيعات الوردية · ${esc(R.by || '—')} · من ${esc(date(R.open))} ${clock(R.open)}${R.close ? ' لحد ' + clock(R.close) : ''}</span>`
       + `<div class="ph__sr">${sr('فواتير الوردية', R.count)}${R.refunds ? sr('مرتجعات', money(R.refunds)) : ''}`
       + Object.keys(R.pays || {}).sort((a, b) => R.pays[b] - R.pays[a]).map((k) => sr(esc(PAY[k] || k), money(R.pays[k]))).join('')
       + `${R.payouts ? sr('مصروفات من الدرج', money(R.payouts)) : ''}${sr('العهدة الافتتاحية', money(R.float))}`
       + sr(R.close ? 'كان المتوقع في الدرج' : 'النقد المتوقع في الدرج', money(R.expected), R.close ? '' : 'العهدة + الكاش − المرتجعات والمصروفات', 'ph__r--k')
-      + (R.close ? sr('المعدود فعلًا', money(R.counted), esc(R.closedBy ? 'قفلها ' + R.closedBy : '')) + sr(R.variance < 0 ? 'عجز' : R.variance > 0 ? 'زيادة' : 'مطابق', money(Math.abs(R.variance || 0)), '', R.variance ? 'ph__r--bad' : '') : '')
+      + (R.close ? sr(card ? 'النقد في الدرج' : 'المعدود فعلًا', money(R.counted), esc(R.closedBy ? 'قفلها ' + R.closedBy : '')) + sr(vl(R.variance, card ? 'الكاش' : ''), money(Math.abs(R.variance || 0)), '', R.variance ? 'ph__r--bad' : '') : '')
+      // إقفال بالإجماليات: ماكينة الشبكة كمان (المسجّل على الكاشير مقابل اللي كتبه الكاشير من الماكينة)
+      + (card ? sr('المسجّل على الشبكة', money(R.cardExpected), 'مدى وApple Pay وSTC Pay', 'ph__r--k') + sr('إجمالي ماكينة الشبكة', money(R.cardCounted)) + sr(vl(R.cardVariance, 'الشبكة'), money(Math.abs(R.cardVariance || 0)), '', R.cardVariance ? 'ph__r--bad' : '') : '')
       + `</div>${R.close ? '<p class="ph__note">لا توجد وردية مفتوحة الآن — ده كشف آخر وردية اتقفلت.</p>' : ''}</div>`;
     const multi = st.inv.some((x) => x.day && x.day !== st.day);
     root.innerHTML = head(pill) + duty
