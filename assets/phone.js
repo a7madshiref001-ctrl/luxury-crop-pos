@@ -19,15 +19,32 @@
 
   function cached() { try { return JSON.parse(localStorage.getItem((D.CFG.key || 'darj:v1') + ':stats') || 'null'); } catch (e) { return null; } }
 
+  /* «مباشر» بس لو الملخّص وصل فعلًا من الكاشير في آخر 40 ثانية (بيوصل كل 20 ثانية وكل ما يحصل بيع).
+     قبل كده كانت الصفحة تكتب «مباشر» أول ما توصل أي نبضة من الكاشير، حتى لو الأرقام اللي ظاهرة قديمة من آخر مرة —
+     فالآيفون بعد ما يصحى من القفل كان يعرض أرقام واقفة ومكتوب عليها مباشر. */
+  const FRESH_MS = 40000;
+  const fresh = () => !!(L.statsAt && Date.now() - L.statsAt < FRESH_MS);
+  let sig = '';
+  const sigNow = () => [D.SAT, fresh(), L.hubOnline(), L.status, Math.floor(Date.now() / 60000)].join('|');
+
   function paint() {
+    sig = sigNow();
     if (!D.SAT) {
-      root.innerHTML = head('') + '<div class="ph__c ph__empty"><b>الجوال غير مربوط بعد</b>افتح الكاشير على جهاز المحل ← Settings ← Devices، واضغط «ربط جهاز» عند «متابعة المدير من الجوال»، وامسح الكود بكاميرا هذا الجوال. مرة واحدة وتفضل مربوطة.</div>';
+      // آيفون: أيقونة الشاشة الرئيسية ليها تخزين منفصل عن Safari، فالربط لازم يتعمل من Safari والأيقونة تتضاف بعده
+      const home = navigator.standalone === true;
+      root.classList.remove('ph--old');
+      root.innerHTML = head('') + `<div class="ph__c ph__empty"><b>الجوال غير مربوط بعد</b>افتح الكاشير على جهاز المحل ← Settings ← Devices، واضغط «ربط جهاز» عند «متابعة المدير من الجوال»، وامسح الكود بكاميرا هذا الجوال. مرة واحدة وتفضل مربوطة.${home ? '<br><br><b>على الآيفون:</b>امسح الكود بالكاميرا فتفتح الصفحة في Safari، ومن هناك: مشاركة ← «إضافة إلى الشاشة الرئيسية». بعدها احذف هذه الأيقونة القديمة.' : ''}</div>`;
       return;
     }
     const st = L.stats || cached();
-    const on = L.hubOnline();
-    const pill = on ? '<span class="ph__st on"><i class="dot"></i>مباشر</span>' : `<span class="ph__st wait">بانتظار الكاشير${st ? ' · آخر نسخة ' + ago(st.at) : ''}</span>`;
+    const on = L.hubOnline(), now = fresh(), link = L.status === 'on';
+    const pill = on && now ? '<span class="ph__st on"><i class="dot"></i>مباشر</span>'
+      : !link ? '<span class="ph__st wait"><i class="dot pulse"></i>جارٍ الاتصال…</span>'
+      : on ? '<span class="ph__st wait"><i class="dot pulse"></i>جارٍ التحديث…</span>'
+      : `<span class="ph__st wait">بانتظار الكاشير${st ? ' · آخر تحديث ' + ago(st.at) : ''}</span>`;
+    root.classList.toggle('ph--old', !!st && !now);
     if (!st) { root.innerHTML = head(pill) + '<div class="ph__c ph__empty"><b>بانتظار الكاشير</b>أول ما يكون الكاشير مفتوحًا ومتصلًا بالإنترنت تظهر الأرقام هنا لحظيًا.</div>'; return; }
+    const oldNote = now ? '' : `<div class="ph__old"><i class="dot${on || !link ? ' pulse' : ''}"></i><span>${on || !link ? 'جارٍ التحديث من الكاشير…' : 'الكاشير غير متصل الآن.'} الأرقام أدناه من آخر تحديث الساعة ${clock(st.at)}${Date.now() - st.at > 60000 ? ' (' + ago(st.at) + ')' : ''}.</span></div>`;
     const s = st.sum, net = D.r2(s.gross - s.refunds), avg = s.count ? D.r2(net / s.count) : 0, nm = st.names || {};
     const by = Object.keys(s.by).sort((a, b) => s.by[b] - s.by[a]);
     const shown = all ? st.inv : st.inv.slice(0, 12);
@@ -72,8 +89,8 @@
       + (card ? sr('المسجّل على الشبكة', money(R.cardExpected), 'مدى وApple Pay وSTC Pay', 'ph__r--k') + sr('إجمالي ماكينة الشبكة', money(R.cardCounted)) + sr(vl(R.cardVariance, 'الشبكة'), money(Math.abs(R.cardVariance || 0)), '', R.cardVariance ? 'ph__r--bad' : '') : '')
       + `</div>${R.close ? '<p class="ph__note">لا توجد وردية مفتوحة الآن — ده كشف آخر وردية اتقفلت.</p>' : ''}</div>`;
     const multi = st.inv.some((x) => x.day && x.day !== st.day);
-    root.innerHTML = head(pill) + duty
-      + `<div class="ph__big"><small>Day report · كشف اليوم · صافي المبيعات ر.س</small><b>${money(net)}</b><span>${st.from ? esc(date(st.from)) + ' · ' : ''}${esc(st.hours || '')}${st.hours ? '<br>' : ''}${s.count ? 'آخر فاتورة رقم ' + (st.lastInv || '—') : 'لا توجد فواتير اليوم بعد'}</span></div>`
+    root.innerHTML = head(pill) + oldNote + duty
+      + `<div class="ph__big"><small>Day report · كشف اليوم · صافي المبيعات ر.س</small><b>${money(net)}</b><span>${st.from ? esc(date(st.from)) + ' · ' : ''}${esc(st.hours || '')}${st.hours ? '<br>' : ''}${s.count ? 'آخر فاتورة رقم ' + (st.lastInv || '—') : 'لا توجد فواتير اليوم بعد'} · آخر تحديث ${clock(st.at)}</span></div>`
       + `<div class="ph__g"><div><b>${s.count}</b><small>فواتير اليوم</small></div><div><b>${money(avg)}</b><small>متوسط الفاتورة</small></div><div><b>${money(s.refunds)}</b><small>مرتجعات</small></div></div>`
       + shiftCard
       + `<div class="ph__c"><h3>Invoices · ${multi ? 'آخر الفواتير' : 'فواتير اليوم'}</h3>${inv || '<div class="ph__e">لا توجد فواتير اليوم حتى الآن.</div>'}${st.inv.length > 12 ? `<button class="btn btn--ghost ph__more" id="phMore">${all ? 'آخر 12 فاتورة فقط' : 'اعرض كل الفواتير (' + st.inv.length + ')'}</button>` : ''}</div>`
@@ -85,6 +102,10 @@
   root.addEventListener('click', (e) => { if (e.target.closest('#phMore')) { all = !all; paint(); } });
   root.addEventListener('toggle', (e) => { const el = e.target; if (el && el.dataset && el.dataset.id) open[el.dataset.id] = el.open; }, true);
   L.on(paint);
-  setInterval(paint, 30000);
+  // الحالة (مباشر/جارٍ التحديث/بانتظار الكاشير) بتتغيّر مع الوقت من غير رسالة: نرسم من جديد لما تتغيّر بس
+  setInterval(() => { if (sigNow() !== sig) paint(); }, 3000);
+  // رجع من القفل: أول لحظة لازم تقول «جارٍ التحديث» مش «مباشر» على أرقام قديمة
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') paint(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) paint(); });
   paint();
 })();

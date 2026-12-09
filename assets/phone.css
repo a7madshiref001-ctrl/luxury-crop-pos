@@ -46,3 +46,7 @@
 .ph__r--k b{font-size:17px}
 .ph__r--bad b{color:#b3261e}
 .ph__note{margin:8px 0 0;font-size:12px;color:var(--muted)}
+/* الأرقام قديمة (الجوال لسه راجع من النوم أو الكاشير مش متصل): تبان باهتة وفوقها وقت آخر تحديث، عشان ماتتقريش كأنها لحظية */
+.ph__old{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:#fff6e6;border:1px solid #f0d9ae;color:#7a4d08;font-size:12.5px;line-height:1.7}
+.ph__old .dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.ph--old .ph__big>b,.ph--old .ph__g b{opacity:.4}

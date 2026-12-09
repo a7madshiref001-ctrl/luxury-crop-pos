@@ -25,11 +25,15 @@
 
   /* ---------- pairing (الشاشات) ---------- */
   const readPair = () => { try { return JSON.parse(localStorage.getItem(PKEY) || 'null'); } catch (e) { return null; } };
+  const dropPairHash = () => { if (/[#&]pair=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); };
   if (ROLE !== 'hub') {
     const m = /[#&]pair=([A-Za-z0-9_-]{16,64})/.exec(location.hash);
     if (m) {
       try { localStorage.setItem(PKEY, JSON.stringify({ s: m[1], at: Date.now() })); } catch (e) { /* */ }
-      history.replaceState(null, '', location.pathname + location.search);
+      // آيفون/آيباد في Safari: أيقونة «إضافة إلى الشاشة الرئيسية» ليها تخزين منفصل عن Safari، فالربط لازم يفضل في الرابط
+      // عشان الأيقونة تتفتح مربوطة. أي متصفح تاني (أو الأيقونة نفسها) الرابط بيتمسح زي الأول
+      const iosTab = typeof navigator.standalone === 'boolean' && !navigator.standalone;
+      if (!iosTab || ROLE === 'remote') history.replaceState(null, '', location.pathname + location.search); // الكاشير الكامل بيستخدم # للصفحات
     }
   }
   let pair = ROLE !== 'hub' ? readPair() : null;
@@ -38,10 +42,10 @@
   if (pair && pair.s) {
     let own = '';
     try { own = localStorage.getItem(BASE + ':linksec') || ''; } catch (e) { /* */ }
-    if (pair.s === own) { try { localStorage.removeItem(PKEY); localStorage.removeItem(BASE + ':snap'); } catch (e) { /* */ } pair = null; }
+    if (pair.s === own) { try { localStorage.removeItem(PKEY); localStorage.removeItem(BASE + ':snap'); } catch (e) { /* */ } pair = null; dropPairHash(); }
   }
   if (pair && L.ok) { D.SAT = true; L.paired = true; D.STAFF = []; } // أسماء الموظفين بتيجي من الكاشير مع أول تحديث
-  L.unpair = () => { try { localStorage.removeItem(PKEY); localStorage.removeItem(BASE + ':snap'); } catch (e) { /* */ } location.reload(); };
+  L.unpair = () => { try { localStorage.removeItem(PKEY); localStorage.removeItem(BASE + ':snap'); localStorage.removeItem(BASE + ':stats'); } catch (e) { /* */ } dropPairHash(); location.reload(); };
 
   /* ---------- crypto ---------- */
   const te = new TextEncoder();
@@ -86,16 +90,28 @@
       document.head.appendChild(sc);
     });
   }
-  let client = null, ch = null, onMsgFn = null, stAt = Date.now(), healing = false;
+  let client = null, ch = null, onMsgFn = null, stAt = Date.now(), healing = false, gen = 0, fails = 0;
   let skew = 0; // فرق ساعة الجهاز ده عن ساعة الكاشير (الشاشات بس) — عشان جهاز ساعته غلط مايترفضش
-  async function connect(onMsg) {
+  // «هات آخر حالة»: جوال المدير بيطلب الملخّص بالاسم، فالكاشير يبعته حتى لو لسه ماشافش الجوال في قائمة الأجهزة
+  const hello = () => send(ROLE === 'phone' ? { t: 'hello', want: 'stats' } : { t: 'hello' });
+  /* اتصال جديد خالص (WebSocket جديد): الآيفون لما يتقفل أو Safari يروح في الخلفية بيموّت الاتصال من غير ما يقول،
+     فالقناة تفضل باينة «متصلة» والأرقام واقفة. إعادة القناة على نفس الاتصال الميت مابتنفعش — نرمي العميل القديم ونفتح واحد جديد. */
+  function dropClient() {
+    const old = client; client = null; ch = null;
+    if (!old) return;
+    try { const p = old.removeAllChannels(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* */ }
+    try { const p = old.realtime.disconnect(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* */ }
+  }
+  async function connect(onMsg, fresh) {
     const lib = await sdk();
-    client = client || lib.createClient(C.url, C.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'darj-link-' + BASE } });
     onMsgFn = onMsg;
+    if (fresh) dropClient();
+    if (!client) { gen++; client = lib.createClient(C.url, C.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'darj-link-' + BASE + (gen > 1 ? ':' + gen : '') } }); }
     const was = ch; ch = null;
     if (was) { try { await client.removeChannel(was); } catch (e) { /* */ } }
     const mine = (ch = client.channel(chName, { config: { broadcast: { self: false, ack: false }, presence: { key: DEV } } }));
     ch.on('broadcast', { event: 'm' }, async ({ payload }) => {
+      if (mine !== ch) return; // رسالة على قناة قديمة اتشالت
       const m = payload && payload.b ? await open(payload) : null;
       if (!m || m.from === DEV) return;
       if (m.t === 'big') { const whole = await joinBig(m); if (whole && whole.from !== DEV) onMsg(whole); } else onMsg(m);
@@ -110,9 +126,9 @@
       if (mine !== ch) return; // قناة قديمة اتقفلت بعد ما اتعملت واحدة جديدة
       stAt = Date.now();
       if (s === 'SUBSCRIBED') {
-        L.status = 'on';
+        L.status = 'on'; fails = 0;
         ch.track(presence());
-        if (ROLE === 'hub') snapNow(); else send({ t: 'hello' });
+        if (ROLE === 'hub') snapNow(); else hello();
       } else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') L.status = 'err';
       else if (s === 'CLOSED') L.status = 'off';
       fire();
@@ -121,31 +137,50 @@
   /* الاتصال بيرجع لوحده: الآيباد لما الشاشة تنام، النت يقطع ثواني، أو التاب يروح في الخلفية — القناة كانت بتفضل
      واقعة لحد ما حد يعمل ريفريش، فالطلب اللي اتقبل على الكاشير مايوصلش للباريستا. دلوقتي كل جهاز بيراقب قناته
      ويعيد الاتصال، والشاشة اللي مابيوصلهاش حاجة من الكاشير بتعيد الاتصال بنفسها. */
-  function heal() {
+  function heal(fresh) {
     if (!onMsgFn || healing || !L.ok) return;
     if (ROLE === 'hub' && !running) return;
     healing = true; L.status = 'connecting'; stAt = Date.now(); fire();
-    connect(onMsgFn).catch(() => { L.status = 'err'; stAt = Date.now(); fire(); }).then(() => { healing = false; });
+    // أول محاولة: قناة جديدة على نفس الاتصال. لو مانفعتش، أو الجهاز راجع من النوم: اتصال جديد خالص
+    const hard = !!fresh || fails > 0; fails++;
+    connect(onMsgFn, hard).catch(() => { L.status = 'err'; stAt = Date.now(); fire(); }).then(() => { healing = false; });
   }
   L.heal = heal;
   function watch() {
     if (!onMsgFn || healing) return;
     const age = Date.now() - stAt;
     if ((L.status === 'err' || L.status === 'off') && age > 4000) { heal(); return; }
-    if (L.status === 'connecting' && age > 25000) { heal(); return; }
-    // شاشة مربوطة: القناة «شغالة» بس مفيش أي حاجة من الكاشير من دقيقة ونص (الكاشير بيبعت نبضة كل 20 ثانية)
-    if (ROLE !== 'hub' && L.status === 'on' && L.last && Date.now() - L.last > 90000 && age > 60000) heal();
+    if (L.status === 'connecting' && age > 15000) { heal(true); return; }
+    // شاشة مربوطة: القناة «شغالة» بس مفيش أي حاجة من الكاشير من 45 ثانية (الكاشير بيبعت نبضة كل 20 ثانية) = الاتصال ميت.
+    // لو الكاشير نفسه مقفول من بدري (المحل قافل) بنحاول كل دقيقتين بس
+    if (ROLE !== 'hub' && L.status === 'on' && L.last) {
+      const quiet = Date.now() - L.last;
+      if (quiet > 45000 && age > (quiet > 300000 ? 120000 : 30000)) heal(true);
+    }
   }
   setInterval(watch, 5000);
-  const wake = () => {
+  /* رجوع من النوم: الجوال اتقفل، أو Safari/التاب راح في الخلفية، أو النت رجع.
+     على الآيفون الاتصال بيموت وهو في الخلفية والصفحة بتفضل فاكراه شغال، فكانت الأرقام تفضل قديمة لحد دقيقة ونص.
+     دلوقتي: لو الجهاز كان بعيد أكتر من 20 ثانية أو مفيش حاجة وصلت من الكاشير من 15 ثانية — اتصال جديد على طول. */
+  let hiddenAt = 0;
+  const wake = (why, away) => {
     if (!onMsgFn) return;
-    if (L.status !== 'on') { heal(); return; }
-    if (ROLE !== 'hub') send({ t: 'hello' }); // رجعت من النوم: هات آخر حالة على طول
+    const quiet = ROLE !== 'hub' && (!L.last || Date.now() - L.last > 15000);
+    if (why === 'pageshow' || away > 20000 || quiet || L.status !== 'on') { heal(true); return; }
+    if (ROLE !== 'hub') hello(); // هات آخر حالة على طول
     else snapSoon();
   };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(wake, 300); });
-  window.addEventListener('online', () => setTimeout(wake, 800));
-  window.addEventListener('pageshow', (e) => { if (e.persisted) setTimeout(wake, 300); });
+  // الملخّص اللي على الشاشة من قبل النوم مايتحسبش «مباشر» لحد ما ييجي واحد جديد بعد الرجوع
+  const stale = (away) => { if (ROLE === 'phone' && away > 10000 && L.statsAt) { L.statsAt = 0; fire(); } };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { if (!hiddenAt) hiddenAt = Date.now(); return; }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+    stale(away);
+    setTimeout(() => wake('visible', away), 150);
+  });
+  window.addEventListener('online', () => setTimeout(() => wake('online', 0), 800));
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { stale(Infinity); setTimeout(() => wake('pageshow', 0), 150); } });
+  L.wake = wake; // للاختبار
 
   async function raw(sealed) { try { const r = await ch.send({ type: 'broadcast', event: 'm', payload: sealed }); return r === 'ok'; } catch (e) { return false; } }
   async function send(obj) {
@@ -363,7 +398,8 @@
   function snapNow() {
     // اللقطة بتتبعت حتى لو قائمة الشاشات المتصلة فاضية: الشاشة اللي لسه راجعة من انقطاع ممكن ماتكونش ظهرت فيها لسه
     clearTimeout(snapT); snapT = 0; if (!running) return; lastSnapAt = Date.now(); send({ t: 'snap', snap: snapshot() });
-    if (L.peers.some((p) => p.role === 'phone')) { try { send({ t: 'stats', stats: phoneStats() }); } catch (e) { console.error(e); } }
+    // ملخّص الجوال: لو الجوال ظاهر في الأجهزة، أو طلبه بنفسه في آخر دقيقة ونص (بعد ما يصحى من النوم ممكن يتأخر ظهوره في القائمة)
+    if (L.peers.some((p) => p.role === 'phone') || Date.now() - statsWant < 90000) { try { send({ t: 'stats', stats: phoneStats() }); } catch (e) { console.error(e); } }
     try { sendDelta(); } catch (e) { console.error(e); }
   }
   function snapSoon() { if (!snapT) snapT = setTimeout(snapNow, 140); }
@@ -418,8 +454,9 @@
     reply({ ok: 1, rev: D.state().rev || 0 });
     snapSoon();
   }
+  let statsWant = 0;
   function onHub(m) {
-    if (m.t === 'hello') snapSoon();
+    if (m.t === 'hello') { if (m.want === 'stats') statsWant = Date.now(); snapSoon(); }
     else if (m.t === 'cmd') exec(m);
     else if (m.t === 'full?') { if (authed(m.from)) sendFull(m.from); else send({ t: 'nofull', to: m.from }); }
     else if (m.t === 'put') applyPut(m);
@@ -498,7 +535,7 @@
       try { localStorage.setItem(SNAP, lastSnap); } catch (e) { /* */ }
       if (!was) fire();
     } else if (m.t === 'stats' && m.stats) {
-      L.last = Date.now(); L.live = true; L.stats = m.stats; try { localStorage.setItem(BASE + ':stats', JSON.stringify(m.stats)); } catch (e) { /* */ } fire();
+      L.last = Date.now(); L.statsAt = Date.now(); L.live = true; L.stats = m.stats; try { localStorage.setItem(BASE + ':stats', JSON.stringify(m.stats)); } catch (e) { /* */ } fire();
     } else if (m.t === 'cart') { L.last = Date.now(); remoteCart = m.c; D.adopt(D.state(), 'cart'); }
     else if (m.t === 'ack' && m.to === DEV) { const p = pending.get(m.cid); if (p) { pending.delete(m.cid); p(m.res); } }
   }
@@ -533,7 +570,12 @@
       });
     };
     useSecret(pair.s).then(() => { L.status = 'connecting'; fire(); return connect(onSat); }).catch(() => { L.status = 'err'; fire(); });
-    setInterval(() => { const on = L.status === 'on' && Date.now() - L.last < 45000; if (on !== !!L.live) { L.live = on; fire(); } if (L.status === 'on' && !on) send({ t: 'hello' }); }, 5000);
+    setInterval(() => {
+      const on = L.status === 'on' && Date.now() - L.last < 45000; if (on !== !!L.live) { L.live = on; fire(); }
+      // جوال المدير: الملخّص لازم يتجدد كل 20 ثانية — لو اتأخر، يطلبه هو بدل ما يفضل يعرض أرقام قديمة
+      const oldStats = ROLE === 'phone' && document.visibilityState !== 'hidden' && (!L.statsAt || Date.now() - L.statsAt > 25000);
+      if (L.status === 'on' && (!on || oldStats)) hello();
+    }, 5000);
   }
   // هل الكاشير شايف الشاشة دي دلوقتي؟
   L.hubOnline = () => (D.SAT ? !!L.live : true);
