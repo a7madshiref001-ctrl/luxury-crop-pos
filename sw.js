@@ -1,7 +1,7 @@
 /* Pages: network first, so the cashier always opens the newest version; the saved copy is used when the network is down or slow.
    Assets (scripts, styles, images, fonts): saved copy first, so a slow connection never holds the screen.
    Every script and style URL carries ?v=<version>, so a new release is a new URL and is fetched fresh. */
-const CACHE = 'lcpos-v34';
+const CACHE = 'lcpos-v35';
 const WAIT_MS = 2500;
 const ROOT = new URL(self.registration.scope).pathname;
 self.addEventListener('install', () => self.skipWaiting());
@@ -14,6 +14,7 @@ self.addEventListener('fetch', (e) => {
   const r = e.request;
   const u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(ROOT)) return;
+  if (u.pathname.endsWith('/version.json')) return; // رقم آخر إصدار (التحديث التلقائي): من السيرفر دايمًا ومايتخزنش
   const key = clean(u.pathname) + u.search;
   const asset = u.pathname.startsWith(ROOT + 'assets/');
   e.respondWith((async () => {

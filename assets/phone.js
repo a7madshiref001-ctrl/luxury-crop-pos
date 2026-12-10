@@ -38,10 +38,11 @@
     }
     const st = L.stats || cached();
     const on = L.hubOnline(), now = fresh(), link = L.status === 'on';
-    const pill = on && now ? '<span class="ph__st on"><i class="dot"></i>مباشر</span>'
-      : !link ? '<span class="ph__st wait"><i class="dot pulse"></i>جارٍ الاتصال…</span>'
-      : on ? '<span class="ph__st wait"><i class="dot pulse"></i>جارٍ التحديث…</span>'
-      : `<span class="ph__st wait">بانتظار الكاشير${st ? ' · آخر تحديث ' + ago(st.at) : ''}</span>`;
+    // الحالة نفسها زرار: الضغط عليها بيفتح اتصال جديد ويطلب آخر الأرقام من الكاشير على طول
+    const pill = on && now ? '<button type="button" class="ph__st on" data-ref title="تحديث"><i class="dot"></i>مباشر</button>'
+      : !link ? '<button type="button" class="ph__st wait" data-ref><i class="dot pulse"></i>جارٍ الاتصال…</button>'
+      : on ? '<button type="button" class="ph__st wait" data-ref><i class="dot pulse"></i>جارٍ التحديث…</button>'
+      : `<button type="button" class="ph__st wait" data-ref>بانتظار الكاشير${st ? ' · آخر تحديث ' + ago(st.at) : ''}</button>`;
     root.classList.toggle('ph--old', !!st && !now);
     if (!st) { root.innerHTML = head(pill) + '<div class="ph__c ph__empty"><b>بانتظار الكاشير</b>أول ما يكون الكاشير مفتوحًا ومتصلًا بالإنترنت تظهر الأرقام هنا لحظيًا.</div>'; return; }
     const oldNote = now ? '' : `<div class="ph__old"><i class="dot${on || !link ? ' pulse' : ''}"></i><span>${on || !link ? 'جارٍ التحديث من الكاشير…' : 'الكاشير غير متصل الآن.'} الأرقام أدناه من آخر تحديث الساعة ${clock(st.at)}${Date.now() - st.at > 60000 ? ' (' + ago(st.at) + ')' : ''}.</span></div>`;
@@ -99,7 +100,10 @@
       + `<div class="ph__c"><h3>Top items · الأكثر مبيعًا</h3>${st.top.length ? st.top.map((x) => `<div class="ph__r"><span>${esc(x.n)}</span><b>×${x.q}</b></div>`).join('') : '<div class="ph__e">لسه مفيش مبيعات اليوم.</div>'}</div>`
       + '<p class="ph__f"><span lang="en">Built by ATHR</span></p>';
   }
-  root.addEventListener('click', (e) => { if (e.target.closest('#phMore')) { all = !all; paint(); } });
+  root.addEventListener('click', (e) => {
+    if (e.target.closest('#phMore')) { all = !all; paint(); }
+    if (e.target.closest('[data-ref]') && L.refresh) { L.statsAt = 0; L.refresh(); paint(); }
+  });
   root.addEventListener('toggle', (e) => { const el = e.target; if (el && el.dataset && el.dataset.id) open[el.dataset.id] = el.open; }, true);
   L.on(paint);
   // الحالة (مباشر/جارٍ التحديث/بانتظار الكاشير) بتتغيّر مع الوقت من غير رسالة: نرسم من جديد لما تتغيّر بس

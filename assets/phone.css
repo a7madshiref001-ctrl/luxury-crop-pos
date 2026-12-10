@@ -8,6 +8,8 @@
 .ph__sp{flex:1}
 .ph__st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
 .ph__st.on{color:#1d7a46}.ph__st.wait{color:#a86a10}
+button.ph__st{font:inherit;font-size:12px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button.ph__st:active{transform:scale(.97)}
 .ph__st .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
 .ph__big{background:#141414;color:#fff;border-radius:22px;padding:20px}
 .ph__big>small{opacity:.7;font-size:12px}

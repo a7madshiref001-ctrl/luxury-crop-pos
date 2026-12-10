@@ -14,6 +14,7 @@ self.addEventListener('fetch', (e) => {
   const r = e.request;
   const u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(ROOT)) return;
+  if (u.pathname.endsWith('/version.json')) return; // رقم آخر إصدار (التحديث التلقائي): من السيرفر دايمًا ومايتخزنش
   const key = clean(u.pathname) + u.search;
   const asset = u.pathname.startsWith(ROOT + 'assets/');
   e.respondWith((async () => {

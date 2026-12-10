@@ -2,7 +2,7 @@
 import io, os, re, shutil
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SRC = os.path.abspath(os.path.join(ROOT, '..', 'darj-pos'))
-V = '34'
+V = '35'
 
 for f in ['darj.css', 'darj.js', 'app.js', 'kds.js', 'link.js', 'kiosk.js', 'gate.js']:
     shutil.copy(os.path.join(SRC, 'assets', f), os.path.join(ROOT, 'assets', f))
@@ -49,4 +49,6 @@ for own in ['index.html', 'phone.html']:
     io.open(idx, 'w', encoding='utf-8').write(fin(s))
 sw = io.open(os.path.join(ROOT, 'tools', 'sw.template.js'), encoding='utf-8').read().replace('__V__', V)
 io.open(os.path.join(ROOT, 'sw.js'), 'w', encoding='utf-8', newline=chr(10)).write(sw)
+# رقم آخر إصدار: كل الصفحات بتسأل عنه كل دقيقة وبتتحدّث لوحدها (assets/pwa.js)
+io.open(os.path.join(ROOT, 'version.json'), 'w', encoding='utf-8', newline=chr(10)).write('{"v":"%s"}' % V + chr(10))
 print('synced from darj-pos')

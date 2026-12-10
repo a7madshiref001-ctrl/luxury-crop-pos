@@ -93,7 +93,8 @@
   let client = null, ch = null, onMsgFn = null, stAt = Date.now(), healing = false, gen = 0, fails = 0;
   let skew = 0; // فرق ساعة الجهاز ده عن ساعة الكاشير (الشاشات بس) — عشان جهاز ساعته غلط مايترفضش
   // «هات آخر حالة»: جوال المدير بيطلب الملخّص بالاسم، فالكاشير يبعته حتى لو لسه ماشافش الجوال في قائمة الأجهزة
-  const hello = () => send(ROLE === 'phone' ? { t: 'hello', want: 'stats' } : { t: 'hello' });
+  let helloAt = 0, healAt = 0, waitSince = 0; // waitSince = أول «هات آخر حالة» لسه مجاش بعده رد
+  const hello = () => { helloAt = Date.now(); if (!waitSince || L.last >= waitSince) waitSince = helloAt; return send(ROLE === 'phone' ? { t: 'hello', want: 'stats' } : { t: 'hello' }); };
   /* اتصال جديد خالص (WebSocket جديد): الآيفون لما يتقفل أو Safari يروح في الخلفية بيموّت الاتصال من غير ما يقول،
      فالقناة تفضل باينة «متصلة» والأرقام واقفة. إعادة القناة على نفس الاتصال الميت مابتنفعش — نرمي العميل القديم ونفتح واحد جديد. */
   function dropClient() {
@@ -140,12 +141,14 @@
   function heal(fresh) {
     if (!onMsgFn || healing || !L.ok) return;
     if (ROLE === 'hub' && !running) return;
-    healing = true; L.status = 'connecting'; stAt = Date.now(); fire();
+    healing = true; healAt = Date.now(); L.status = 'connecting'; stAt = Date.now(); fire();
     // أول محاولة: قناة جديدة على نفس الاتصال. لو مانفعتش، أو الجهاز راجع من النوم: اتصال جديد خالص
     const hard = !!fresh || fails > 0; fails++;
     connect(onMsgFn, hard).catch(() => { L.status = 'err'; stAt = Date.now(); fire(); }).then(() => { healing = false; });
   }
   L.heal = heal;
+  // زرار «تحديث» على الجوال: اتصال جديد على طول وطلب آخر الأرقام
+  L.refresh = () => { if (ROLE === 'hub') { snapSoon(); return; } if (L.status === 'on' && Date.now() - healAt < 4000) { hello(); return; } heal(true); };
   function watch() {
     if (!onMsgFn || healing) return;
     const age = Date.now() - stAt;
@@ -183,12 +186,12 @@
   L.wake = wake; // للاختبار
 
   async function raw(sealed) { try { const r = await ch.send({ type: 'broadcast', event: 'm', payload: sealed }); return r === 'ok'; } catch (e) { return false; } }
-  async function send(obj) {
+  async function send(obj, plain) {
     if (!ch || L.status !== 'on') return false;
     obj.from = DEV; obj.ts = Date.now() + skew;
     const body = JSON.stringify(obj);
     if (body.length <= CHUNK) return raw(await sealStr(body));
-    const g = canZip ? 1 : 0;
+    const g = canZip && !plain ? 1 : 0;
     const z = g ? await gzip(body) : body;
     const id = 'b' + Math.random().toString(36).slice(2, 10), n = Math.ceil(z.length / CHUNK);
     let ok = true;
@@ -395,14 +398,23 @@
   }
   L.phoneStats = phoneStats;
   L.hubWho = hubWho; // للاختبار ولأي شاشة محتاجة نفس الملخّص
-  function snapNow() {
+  let statsSig = '', statsAt = 0;
+  function snapNow(beat) {
     // اللقطة بتتبعت حتى لو قائمة الشاشات المتصلة فاضية: الشاشة اللي لسه راجعة من انقطاع ممكن ماتكونش ظهرت فيها لسه
     clearTimeout(snapT); snapT = 0; if (!running) return; lastSnapAt = Date.now(); send({ t: 'snap', snap: snapshot() });
-    // ملخّص الجوال: لو الجوال ظاهر في الأجهزة، أو طلبه بنفسه في آخر دقيقة ونص (بعد ما يصحى من النوم ممكن يتأخر ظهوره في القائمة)
-    if (L.peers.some((p) => p.role === 'phone') || Date.now() - statsWant < 90000) { try { send({ t: 'stats', stats: phoneStats() }); } catch (e) { console.error(e); } }
+    /* ملخّص الجوال (v35): مع كل تغيير (فاتورة، قبول طلب، وردية) بيتبعت على طول — من غير ما يستنى الجوال يظهر في قائمة الأجهزة،
+       لأن الآيفون ممكن يكون متصل ومش ظاهر فيها، فالأرقام كانت بتقف. النبضة (كل 20 ثانية) بتبعته بس لو فيه جوال ظاهر أو طلبه.
+       والملخّص بيتبعت من غير ضغط (gzip) عشان يتفتح على أي جوال. */
+    const want = L.peers.some((p) => p.role === 'phone') || Date.now() - statsWant < 150000;
+    if (want || (CFG.phone && !beat)) {
+      try {
+        const st = phoneStats(); const sg = J(Object.assign({}, st, { at: 0 }));
+        if (want || sg !== statsSig || Date.now() - statsAt > 20000) { statsSig = sg; statsAt = Date.now(); send({ t: 'stats', stats: st }, true); }
+      } catch (e) { console.error(e); }
+    }
     try { sendDelta(); } catch (e) { console.error(e); }
   }
-  function snapSoon() { if (!snapT) snapT = setTimeout(snapNow, 140); }
+  function snapSoon() { if (!snapT) snapT = setTimeout(() => snapNow(false), 140); }
   const done = new Map(); // الأمر اللي اتنفّذ قبل كده مايتنفّذش تاني (لو الشاشة بعتته مرتين)
   function exec(m) {
     if (Math.abs(Date.now() - (m.ts || 0)) > 10 * 60000) { send({ t: 'ack', to: m.from, cid: m.cid, res: { ok: 0, err: 'clock' } }); return; } // أمر قديم أو ساعة الجهاز غلط: الشاشة تتبلّغ بدل ما تفضل مستنية
@@ -510,7 +522,7 @@
     L.on(() => { dutyCheck(); if (running && hasPeers() && Date.now() - lastSnapAt > 4000) snapSoon(); });
     const check = () => { if (lead()) { if (!running) hubUp().catch(() => { running = false; L.status = 'err'; fire(); }); } else if (running) hubDown(); };
     check(); setInterval(check, 4000);
-    setInterval(() => { if (running && Date.now() - lastSnapAt > 20000) snapNow(); }, 5000); // نبضة عشان الشاشات تعرف إن الكاشير شغال
+    setInterval(() => { if (running && Date.now() - lastSnapAt > 20000) snapNow(true); }, 5000); // نبضة عشان الشاشات تعرف إن الكاشير شغال
     window.addEventListener('beforeunload', () => { try { const l = JSON.parse(localStorage.getItem(LEAD) || 'null'); if (l && l.id === TAB) localStorage.removeItem(LEAD); } catch (e) { /* */ } });
   }
 
@@ -570,11 +582,24 @@
       });
     };
     useSecret(pair.s).then(() => { L.status = 'connecting'; fire(); return connect(onSat); }).catch(() => { L.status = 'err'; fire(); });
+    let askSince = 0;
     setInterval(() => {
-      const on = L.status === 'on' && Date.now() - L.last < 45000; if (on !== !!L.live) { L.live = on; fire(); }
-      // جوال المدير: الملخّص لازم يتجدد كل 20 ثانية — لو اتأخر، يطلبه هو بدل ما يفضل يعرض أرقام قديمة
-      const oldStats = ROLE === 'phone' && document.visibilityState !== 'hidden' && (!L.statsAt || Date.now() - L.statsAt > 25000);
-      if (L.status === 'on' && (!on || oldStats)) hello();
+      const now = Date.now();
+      const on = L.status === 'on' && now - L.last < 45000; if (on !== !!L.live) { L.live = on; fire(); }
+      const phone = ROLE === 'phone' && document.visibilityState !== 'hidden';
+      // جوال المدير: الملخّص لازم يتجدد كل 20 ثانية — لو اتأخر، يطلبه هو بدل ما يفضل يعرض أرقام قديمة.
+      // وطول ما الصفحة مفتوحة بيفكّر الكاشير كل دقيقة إنه موجود، فالكاشير يفضل يبعت مع كل فاتورة
+      const oldStats = phone && (!L.statsAt || now - L.statsAt > 25000);
+      // جس نبض: الجوال مفتوح ومفيش حاجة وصلت من الكاشير من 8 ثواني → يسأله (الكاشير بيرد في أقل من ثانية)
+      const probe = phone && now - L.last > 8000 && now - helloAt > 8000;
+      if (L.status === 'on' && (!on || oldStats || probe || (phone && now - helloAt > 60000))) hello();
+      // سألنا ومجاش رد خلال 5 ثواني، أو الملخّص متأخر وطلبناه ومجاش = الاتصال ميت من غير ما يبان (آيفون): اتصال جديد خالص.
+      // لو الكاشير نفسه ساكت من أكتر من 5 دقايق (المحل قافل) بنحاول كل دقيقتين بس
+      const back = L.last && now - L.last > 300000 ? 120000 : 15000;
+      if (!oldStats) askSince = 0;
+      else if (!askSince) askSince = now;
+      const noReply = phone && waitSince && L.last < waitSince && now - waitSince > 4500;
+      if (L.status === 'on' && now - healAt > back && (noReply || (askSince && now - askSince > 10000))) { askSince = now; heal(true); }
     }, 5000);
   }
   // هل الكاشير شايف الشاشة دي دلوقتي؟
