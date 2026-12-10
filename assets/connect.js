@@ -163,60 +163,124 @@
   /* ---------- server copy ---------- */
   const cloud = { on: false, state: 'off', email: '', lastAt: read(BASE + ':last', 0), err: '', conflict: null };
   let timer = 0, soonT = 0, busy = false, fails = 0, paused = false, lastState = 0, lastRev = -1, lastDay = '', started = false, poll = 0, channel = null;
+  // 6 ديسمبر: جهاز تاني فتح نسخة وقال «كمّل من هنا»، فالسيرفر رفض كاشير المحل والفواتير وقفت 5 أيام من غير ما حد يحس.
+  // دلوقتي: الفواتير بتترفع دايمًا، والجهاز اللي بيبيع فعلًا بياخد النسخة الأساسية تاني لوحده.
+  let heldAt = 0, bfRan = false;
+  const HOLD_RETRY = 90000;
+  const inserted = new Map(); // فواتير اترفعت والجهاز ده مش صاحب النسخة: إضافة بس، من غير ما تكتب فوق صف موجود
+  const BF_KEY = BASE + ':bf';
   let box = null, boxMe = null;
   const hash = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + ':' + s.length; };
   function setCloud(p) { Object.assign(cloud, p); paint(); }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(pump, ms); }
   function soon() { if (!soonT) soonT = setTimeout(() => { soonT = 0; schedule(0); }, 900); }
 
-  async function flushSales(c) {
+  const rowOf = (o, day, now) => ({ store_key: STORE, id: o.id, day: o.day || day, inv: o.inv || null, status: o.status, total: Number(o.total) || 0, refunded: Number(o.refunded) || 0, data: o, updated_at: now });
+  // addOnly: الجهاز ده مش صاحب النسخة على السيرفر. الفاتورة الجديدة بتترفع، والموجودة ماتتلمسش لحد ما الجهاز ياخد النسخة
+  async function flushSales(c, addOnly) {
     const s = D.state();
     const sig = read(SIG_KEY, {});
     const dirty = [];
-    s.orders.forEach((o) => { if (o.sim) return; const h = hash(JSON.stringify(o)); if (sig[o.id] !== h) dirty.push({ o, h }); });
+    s.orders.forEach((o) => { if (o.sim) return; const h = hash(JSON.stringify(o)); if (sig[o.id] !== h && (!addOnly || inserted.get(o.id) !== h)) dirty.push({ o, h }); });
     const batch = dirty.slice(0, 200);
     if (batch.length) {
       const now = new Date().toISOString();
-      const rows = batch.map(({ o }) => ({ store_key: STORE, id: o.id, day: o.day || s.day, inv: o.inv || null, status: o.status, total: Number(o.total) || 0, refunded: Number(o.refunded) || 0, data: o, updated_at: now }));
-      const r = await c.from('pos_sales').upsert(rows, { onConflict: 'store_key,id' });
+      const rows = batch.map(({ o }) => rowOf(o, s.day, now));
+      const r = await c.from('pos_sales').upsert(rows, addOnly ? { onConflict: 'store_key,id', ignoreDuplicates: true } : { onConflict: 'store_key,id' });
       if (r.error) throw r.error;
-      batch.forEach(({ o, h }) => { sig[o.id] = h; });
+      batch.forEach(({ o, h }) => { if (addOnly) inserted.set(o.id, h); else sig[o.id] = h; });
     }
+    if (addOnly) return dirty.length - batch.length;
     const ids = new Set(s.orders.map((o) => o.id));
     Object.keys(sig).forEach((k) => { if (!ids.has(k)) delete sig[k]; });
     save(SIG_KEY, sig);
     return dirty.length - batch.length;
   }
-  async function flushState(c, force) {
+  // الأيام اللي اتقفلت والحفظ واقف: فواتيرها في أرشيف الجهاز، فبتترفع مرة واحدة (إضافة بس) أول ما الحفظ يرجع
+  async function backfill(c) {
+    if (bfRan || !D.archiveAll) return;
+    bfRan = true;
+    const done = read(BF_KEY, {});
+    const from = D.dayKey(Date.now() - 14 * 864e5);
+    const recs = (await D.archiveAll()).filter((r) => r && /^\d{4}-\d{2}-\d{2}$/.test(r.day) && r.day >= from && r.day < D.state().day && !done[r.day] && Array.isArray(r.orders));
+    recs.sort((a, b) => (a.day < b.day ? -1 : 1));
+    let up = 0;
+    for (const rec of recs) {
+      const now = new Date().toISOString();
+      const rows = rec.orders.filter((o) => o && o.id && !o.sim).map((o) => rowOf(o, rec.day, now));
+      for (let i = 0; i < rows.length; i += 200) {
+        const r = await c.from('pos_sales').upsert(rows.slice(i, i + 200), { onConflict: 'store_key,id', ignoreDuplicates: true });
+        if (r.error) throw r.error;
+      }
+      done[rec.day] = rows.length; up += rows.length;
+      Object.keys(done).forEach((k) => { if (k < from) delete done[k]; });
+      save(BF_KEY, done);
+    }
+    return up;
+  }
+  // النسخة اللي على السيرفر من جهاز تاني: الجهاز اللي فيه فواتير أكتر هو الكاشير الشغّال، والتاني نسخة قديمة
+  async function serverHead(c) {
+    const r = await c.from('pos_state').select('day,device,rev,updated_at,inv:state->seq->>inv').eq('store_key', STORE).order('day', { ascending: false }).limit(1).maybeSingle();
+    if (r.error) throw r.error;
+    return r.data;
+  }
+  const invOf = (v) => { const n = parseInt(String(v == null ? '' : v).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
+  const myInv = (s) => invOf(s.seq && s.seq.inv);
+  async function flushState(c, force, again) {
     const s = D.state();
     if (!s.setup) return true;
-    if (!force && s.rev === lastRev && s.day === lastDay) return true;
+    if (!force && !again && s.rev === lastRev && s.day === lastDay) return true;
     const copy = Object.assign({}, s);
     delete copy.link;
     const LK = window.DARJ_LINK;
     if (LK && LK.hubWho) { try { copy.onduty = Object.assign({ at: Date.now() }, LK.hubWho()); } catch (e) { /* */ } }
     const r = await c.rpc('pos_save_state', { p_key: STORE, p_day: s.day, p_device: DEV, p_rev: s.rev || 0, p_state: copy, p_version: VERSION, p_force: !!force });
     if (r.error) throw r.error;
-    if (!r.data || !r.data.ok) { paused = true; setCloud({ state: 'conflict', conflict: r.data || {} }); D.toast('النسخة على السيرفر محتاجة قرار المدير', 'افتح Settings ← الربط مع السيرفر', { warn: 1, ic: 'alert', ms: 9000 }); return false; }
-    lastRev = s.rev; lastDay = s.day; lastState = Date.now();
+    if (!r.data || !r.data.ok) {
+      const why = Object.assign({}, r.data || {});
+      if (!force && why.reason === 'device') {
+        const head = await serverHead(c).catch(() => null);
+        if (head) { why.inv = invOf(head.inv); why.mine = myInv(s); why.dev = head.device; }
+        // الجهاز ده بيبيع والنسخة اللي على السيرفر واقفة عند فواتير أقل: ياخدها تاني لوحده
+        if (head && head.device !== DEV && myInv(s) > invOf(head.inv) && s.day >= head.day) return flushState(c, 'auto');
+      }
+      if (!paused) D.toast('النسخة على السيرفر مع جهاز تاني', 'الفواتير بتتحفظ عادي. المدير يفتح Settings ← الربط مع السيرفر', { warn: 1, ic: 'alert', ms: 9000 });
+      paused = true; setCloud({ state: 'conflict', conflict: why });
+      return false;
+    }
+    const back = paused || force === 'auto';
+    paused = false; lastRev = s.rev; lastDay = s.day; lastState = Date.now();
+    if (force === 'auto') {
+      try { D.mutate(() => D.log(null, 'sync', 'الحفظ على السيرفر رجع للجهاز ده تلقائيًا (كان مع جهاز تاني فيه فواتير أقل)', null, 'warn'), 'sync'); } catch (e) { /* */ }
+      D.toast('الحفظ على السيرفر رجع للجهاز ده', 'جهاز تاني كان واخد مكانه. الفواتير اللي فاتت هتترفع لوحدها', { ic: 'check', ms: 8000 });
+    }
+    if (back) { bfRan = false; inserted.clear(); }
     return true;
   }
   async function pump(force) {
     if (busy || !cloud.on) return;
-    if (paused && !force) return;
     if (!navigator.onLine) { setCloud({ state: 'offline' }); schedule(15000); return; }
     busy = true;
     try {
       const c = await init();
       const st = D.state();
-      const needState = force || !lastState || st.day !== lastDay || Date.now() - lastState > STATE_EVERY;
-      if (needState && !(await flushState(c, force === 'take'))) return;
-      const more = await flushSales(c);
+      let own = true;
+      if (paused && !force) {
+        // النسخة مع جهاز تاني: نسأل السيرفر تاني كل دقيقة ونص، وفي الوقت ده الفواتير بتترفع عادي
+        if (Date.now() - heldAt > HOLD_RETRY) { heldAt = Date.now(); own = await flushState(c, false, true); } else own = false;
+      } else {
+        const needState = force || !lastState || st.day !== lastDay || Date.now() - lastState > STATE_EVERY;
+        if (needState) { heldAt = Date.now(); own = await flushState(c, force === 'take'); }
+      }
+      const more = await flushSales(c, !own);
       await flushStatus(c);
       fails = 0;
-      const at = Date.now(); save(BASE + ':last', at);
-      setCloud({ state: 'ok', lastAt: at, err: '', conflict: null });
-      schedule(more ? 500 : TICK);
+      if (own) {
+        const at = Date.now(); save(BASE + ':last', at);
+        setCloud({ state: 'ok', lastAt: at, err: '', conflict: null });
+        backfill(c).then((n) => { if (n) D.toast('الفواتير اللي فاتت اترفعت', `${n} فاتورة من الأيام اللي الحفظ كان واقف فيها`, { ic: 'check', ms: 7000 }); }).catch(() => { bfRan = false; });
+      } else setCloud({ salesAt: Date.now(), err: '' });
+      schedule(more ? 500 : own ? TICK : Math.min(TICK, HOLD_RETRY));
     } catch (e) {
       fails++;
       const auth = e && (e.code === '42501' || e.status === 401 || /jwt/i.test(e.message || ''));
@@ -278,7 +342,7 @@
         if (out.error) return err('البريد أو كلمة المرور غير صحيحة');
         if (!(await access(c))) { await c.auth.signOut({ scope: 'local' }); return err('الحساب ده مش مسموح له يشغّل الكاشير'); }
         D.mutate(() => D.log(boxMe, 'sync', 'تشغيل الربط مع السيرفر'), 'sync');
-        m.close(); hideNag(); start(out.data.user.email);
+        m.close(); hideNag(); laterUntil = 0; if (started) { fails = 0; setCloud({ state: 'saving', err: '' }); schedule(0); } else start(out.data.user.email);
       } catch (e) { err('تعذّر الاتصال. تأكد من الإنترنت'); }
     });
   }
@@ -308,8 +372,13 @@
     const sub = cloud.state === 'offline' ? 'الكاشير شغال عادي، والحفظ هيكمل لما النت يرجع' : cloud.state === 'error' ? esc(cloud.err) : `آخر حفظ: ${ago(cloud.lastAt)} · ${esc(cloud.email)}`;
     let extra = '';
     if (cloud.state === 'conflict') {
-      const why = cloud.conflict && cloud.conflict.reason === 'device' ? 'النسخة اللي على السيرفر جاية من جهاز تاني.' : 'النسخة اللي على السيرفر أحدث من بيانات الجهاز ده.';
-      extra = `<div class="blind" style="margin-top:10px">${why} الحفظ واقف عشان مايتكتبش فوقها. اختار واحدة:</div>
+      const cf = cloud.conflict || {};
+      const no = (n) => (D.invNo ? D.invNo(n) : String(n));
+      const older = cf.reason === 'device' && cf.inv != null && cf.mine != null && cf.mine < cf.inv;
+      const why = cf.reason !== 'device' ? 'النسخة اللي على السيرفر أحدث من بيانات الجهاز ده.'
+        : older ? `النسخة الأساسية على جهاز تاني فيه فواتير أكتر (آخر فاتورة عنده ${esc(no(cf.inv))}، وهنا ${esc(no(cf.mine))}). يعني الجهاز ده نسخة قديمة، والأنسب «Restore».`
+          : 'النسخة اللي على السيرفر جاية من جهاز تاني. أول ما الجهاز ده يبيع أكتر منه هياخدها لوحده.';
+      extra = `<div class="blind" style="margin-top:10px">${why} الفواتير الجديدة بتتحفظ عادي، لكن الوردية والدرج مش بيتحدّثوا على السيرفر من هنا. اختار واحدة:</div>
         <div style="display:grid;gap:8px;margin-top:10px"><button class="btn btn--ink btn--block" data-cx="restore">${bi('Restore', 'استرجع نسخة السيرفر على الجهاز ده')}</button>
         <button class="btn btn--ghost btn--block" data-cx="take">${bi('Use this device', 'خلّي بيانات الجهاز ده هي الأساسية')}</button></div>`;
     }
@@ -339,7 +408,7 @@
     client: init,
     access: async () => { const c = await init(); const r = await c.rpc('pos_access'); return r.error ? null : r.data; },
     resync: () => { if (cloud.on) syncCatalog().catch(() => {}); },
-    test: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? { mapOrder, syncCatalog, flushSales, flushState, pump, start, restore, reset() { client = null; started = false; paused = false; lastRev = -1; lastDay = ''; lastState = 0; fails = 0; } } : null,
+    test: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? { mapOrder, syncCatalog, flushSales, flushState, pump, start, restore, drawNag: () => drawNag(), reset() { client = null; started = false; paused = false; lastRev = -1; lastDay = ''; lastState = 0; fails = 0; heldAt = 0; bfRan = false; inserted.clear(); laterUntil = 0; } } : null,
   };
 
   // منيو الموقع اتغيّر (صنف جديد، اسم، قسم): الشاشة تتحدّث من غير إعادة فتح
@@ -410,14 +479,19 @@
         return;
       }
       const st = copy.state;
+      const live = Date.now() - new Date(copy.updated_at).getTime() < 30 * 60000;
+      const small = Math.min(screen.width || 9999, screen.height || 9999) < 600;
+      const copyFirst = live || small;
       const row = (a, b) => `<div class="set-row"><span><b>${a}</b></span><span class="num">${b}</span></div>`;
       shell(`<h2 style="text-align:center;margin:6px 0 10px">${bi('Data found on the server', 'لقينا بيانات المحل على السيرفر')}</h2>
         ${row('آخر حفظ', ago(new Date(copy.updated_at).getTime()))}${row('يوم العمل', esc(copy.day))}${row('آخر فاتورة', st.seq && st.seq.inv ? D.invNo(st.seq.inv) : '—')}${row('الموظفون', (st.staff || []).length)}
         <div id="wErr"></div>
         <div style="display:grid;gap:10px;margin-top:14px">
-          <button class="btn btn--ink btn--block" id="wTake">${bi('Continue here', 'كمّل من هنا (الجهاز ده يبقى الأساسي)')}</button>
-          <button class="btn btn--ghost btn--block" id="wCopy">${bi('Open a copy', 'افتح نسخة بس (الحفظ يفضل من الجهاز الأساسي)')}</button>
-        </div><p class="muted" style="font-size:12px;margin-top:10px">لو الكاشير شغّال على جهاز تاني دلوقتي، اختار «نسخة» عشان ماتخدش مكانه.</p>`);
+          ${copyFirst ? `<button class="btn btn--ink btn--block" id="wCopy">${bi('Open a copy', 'افتح نسخة بس (الحفظ يفضل من الجهاز الأساسي)')}</button>
+          <button class="btn btn--ghost btn--block" id="wTake">${bi('Continue here', 'كمّل من هنا (الجهاز ده يبقى الأساسي)')}</button>`
+    : `<button class="btn btn--ink btn--block" id="wTake">${bi('Continue here', 'كمّل من هنا (الجهاز ده يبقى الأساسي)')}</button>
+          <button class="btn btn--ghost btn--block" id="wCopy">${bi('Open a copy', 'افتح نسخة بس (الحفظ يفضل من الجهاز الأساسي)')}</button>`}
+        </div><p class="muted" style="font-size:12px;margin-top:10px">${live ? '<b style="color:var(--red)">الكاشير شغّال على جهاز تاني دلوقتي.</b> ' : ''}لو الكاشير شغّال على جهاز تاني، اختار «نسخة» عشان ماتخدش مكانه. ${small ? 'وللمتابعة من الجوال استخدم صفحة الجوال المربوطة.' : ''}</p>`);
       const doit = async (take) => {
         el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
         try { await adoptCopy(cl, copy, take); } catch (e) { el.querySelectorAll('button').forEach((b) => { b.disabled = false; }); el.querySelector('#wErr').innerHTML = '<div class="blind" style="color:var(--red)">تعذّر تحميل البيانات على الجهاز ده. حاول تاني.</div>'; }
@@ -430,20 +504,40 @@
 
   /* ---------- تنبيه «غير مربوط»: المحل شغال والبيانات على الجهاز بس ----------
      من غير الربط: مفيش نسخة احتياطية، وصفحة المتابعة من الجوال فاضية. التنبيه بيظهر للمدير بس لحد ما يسجّل الدخول مرة واحدة. */
-  let nag = null, nagOff = false;
-  function hideNag() { if (nag) { nag.remove(); nag = null; } }
+  /* v36: ولو الحفظ وقف وهو مربوط (النسخة مع جهاز تاني، أو جلسة السيرفر خلصت) الشريط بيظهر لأي حد شغّال، مش تنبيه 9 ثواني ويختفي */
+  let nag = null, nagOff = false, nagKind = '', laterUntil = 0;
+  function hideNag() { if (nag) { nag.remove(); nag = null; } nagKind = ''; }
   function drawNag() {
     let role = '';
     try { const id = sessionStorage.getItem('darj:me'); role = id ? D.staff(id).role : ''; } catch (e) { /* */ }
-    const show = !cloud.on && !nagOff && D.REAL && D.state().setup && role === 'manager' && !document.querySelector('.lock');
-    if (!show) { hideNag(); return; }
-    if (nag && nag.isConnected) return;
+    const base = D.REAL && D.state().setup && !document.querySelector('.lock');
+    let kind = '';
+    if (base && !cloud.on && !nagOff && role === 'manager') kind = 'off';
+    else if (base && cloud.on && role && Date.now() > laterUntil) {
+      if (cloud.state === 'conflict') kind = 'conflict';
+      else if (cloud.state === 'error' && fails >= 2 && /جلسة/.test(cloud.err)) kind = 'auth';
+    }
+    if (!kind) { hideNag(); return; }
+    if (nag && nag.isConnected && nagKind === kind) return;
+    hideNag(); nagKind = kind;
+    const boss = role === 'manager';
+    const txt = {
+      off: ['Not connected · الكاشير غير مربوط بالسيرفر', 'البيانات على هذا الجهاز فقط: لا توجد نسخة احتياطية، وصفحة المتابعة من الجوال لن تعرض شيئًا. سجّل الدخول مرة واحدة.'],
+      conflict: ['Server copy on another device · النسخة الأساسية على جهاز تاني', 'الفواتير بتتحفظ عادي، لكن الوردية والدرج مش بيتحدّثوا في صفحة المتابعة. ' + (boss ? 'افتح الربط مع السيرفر واختار.' : 'بلّغ المدير.')],
+      auth: ['Not saving · الحفظ على السيرفر واقف', 'جلسة الدخول على السيرفر خلصت، والفواتير مش بتوصل لصفحة المتابعة. ' + (boss ? 'سجّل الدخول تاني.' : 'بلّغ المدير يسجّل الدخول تاني.')],
+    }[kind];
+    const act = kind === 'off' ? bi('Connect', 'تسجيل الدخول والربط') : kind === 'auth' ? bi('Sign in', 'تسجيل الدخول') : bi('Open', 'الربط مع السيرفر');
     nag = document.createElement('div');
     nag.id = 'cxNag';
-    nag.style.cssText = 'position:fixed;inset-inline:12px;bottom:12px;z-index:70;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:16px;background:#141414;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:13px;max-width:720px;margin-inline:auto';
-    nag.innerHTML = `<span style="flex:1;min-width:200px;line-height:1.6"><b style="display:block">Not connected · الكاشير غير مربوط بالسيرفر</b>البيانات على هذا الجهاز فقط: لا توجد نسخة احتياطية، وصفحة المتابعة من الجوال لن تعرض شيئًا. سجّل الدخول مرة واحدة.</span>
-      <button class="btn btn--sm" data-nag="in" style="background:#fff;color:#141414">${bi('Connect', 'تسجيل الدخول والربط')}</button><button class="btn btn--sm" data-nag="x" style="color:#fff;border:1px solid rgba(255,255,255,.3)">لاحقًا</button>`;
-    nag.addEventListener('click', (e) => { const b = e.target.closest('[data-nag]'); if (!b) return; if (b.dataset.nag === 'in') signIn(); else { nagOff = true; hideNag(); } });
+    nag.style.cssText = 'position:fixed;inset-inline:12px;bottom:12px;z-index:70;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:16px;background:' + (kind === 'off' ? '#141414' : '#9b1c1c') + ';color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:13px;max-width:720px;margin-inline:auto';
+    nag.innerHTML = `<span style="flex:1;min-width:200px;line-height:1.6"><b style="display:block">${txt[0]}</b>${txt[1]}</span>
+      ${boss ? `<button class="btn btn--sm" data-nag="in" style="background:#fff;color:#141414">${act}</button>` : ''}<button class="btn btn--sm" data-nag="x" style="color:#fff;border:1px solid rgba(255,255,255,.3)">لاحقًا</button>`;
+    nag.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-nag]'); if (!b) return;
+      if (b.dataset.nag === 'x') { if (nagKind === 'off') nagOff = true; else laterUntil = Date.now() + 20 * 60000; hideNag(); return; }
+      if (nagKind === 'conflict') { location.hash = 'settings/online'; return; }
+      signIn();
+    });
     document.body.appendChild(nag);
   }
 
